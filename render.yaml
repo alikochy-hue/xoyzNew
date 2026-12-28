@@ -3,14 +3,16 @@ services:
     name: xoyz
     runtime: node
     plan: free
+    region: frankfurt
     buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /health
     envVars:
-      # اتركها فارغة لتعمل اللعبة بالغرف فقط، وأضفها لاحقاً من صفحة Environment في Render.
+      # عنوان المشروع والمفتاح العام يصلان إلى كل متصفح، فلا سر فيهما.
       - key: SUPABASE_URL
-        sync: false
+        value: https://zjbqiiocufrchfgxkuuj.supabase.co
       - key: SUPABASE_PUBLISHABLE_KEY
-        sync: false
+        value: sb_publishable_E1-H_fWEG8MviQsKjoRz6A_48cgKeze
+      # السري يُكتب في صفحة Environment في Render فقط. من دونه تعمل الغرف بلا حسابات.
       - key: SUPABASE_SECRET_KEY
         sync: false
