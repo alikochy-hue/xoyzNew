@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: xoyz
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      # اتركها فارغة لتعمل اللعبة بالغرف فقط، وأضفها لاحقاً من صفحة Environment في Render.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false

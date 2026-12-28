@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../public/play/shared/engine.js';
+import { seeded } from './helpers.js';
+
+const seq = (size, cells) => { // يضع خانات اللاعب 0 بالترتيب ويعيد نقاط كل حركة
+  const b = Array(size * size).fill(null);
+  return cells.map((c) => { b[c] = 0; return E.scoreMove(b, size, c, 0).points; });
+};
+
+const dirs = { 'أفقي': [0, 1, 2, 3, 4], 'عمودي': [0, 5, 10, 15, 20], 'قطر رئيسي': [0, 6, 12, 18, 24], 'قطر معاكس': [4, 8, 12, 16, 20] };
+for (const [name, c] of Object.entries(dirs))
+  test(`${name}: 3 ثم 4 ثم 5 تعطي 2 ثم 2 ثم 3`, () => assert.deepEqual(seq(5, c), [0, 0, 2, 2, 3]));
+
+test('سد الفجوة يعطي قيمة الخط كاملة', () => {
+  assert.deepEqual(seq(5, [0, 1, 3, 4, 2]), [0, 0, 0, 0, 7]);
+  assert.deepEqual(seq(5, [0, 1, 3, 2]), [0, 0, 0, 4]);
+  assert.deepEqual(seq(6, [0, 1, 2, 4, 5, 3]), [0, 0, 2, 0, 0, 5]);
+});
+test('خط من 6 لا يزيد على قيمة الخماسي', () => assert.deepEqual(seq(6, [0, 1, 2, 3, 4, 5]), [0, 0, 2, 2, 3, 0]));
+test('مثال الوثيقة: ثلاثي أفقي مع رباعي عمودي = 6', () => assert.equal(seq(5, [0, 10, 15, 6, 7, 5]).at(-1), 6));
+test('أربعة خطوط في حركة واحدة = 8', () => assert.equal(seq(5, [6, 7, 8, 11, 13, 16, 17, 18, 12]).at(-1), 8));
+test('لا التفاف حول حافة اللوحة', () => assert.deepEqual(seq(5, [3, 4, 5]), [0, 0, 0]));
+test('رموز الخصم تقطع الخط', () => {
+  const b = Array(25).fill(null); b[0] = 0; b[1] = 1; b[2] = 0; b[3] = 0;
+  assert.equal(E.scoreMove(b, 5, 3, 0).points, 0);
+});
+
+test('مجموع النقاط بأي ترتيب يساوي قيمة الخطوط النهائية (800 جولة عشوائية)', () => {
+  const rng = seeded(7);
+  for (let g = 0; g < 800; g++) {
+    const cfg = E.MODES[['2', '3', '4', '4t'][g % 4]];
+    let s = E.createMatch(cfg);
+    while (s.phase === 'play') {
+      const free = s.board.flatMap((v, i) => (v === null ? [i] : []));
+      s = E.place(s, free[Math.floor(rng() * free.length)]).state;
+    }
+    const n = cfg.size, want = Array(cfg.players).fill(0);
+    for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]])
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+        const at = (y, x) => (y < 0 || x < 0 || y >= n || x >= n ? -1 : s.board[y * n + x]);
+        const p = at(r, c);
+        if (at(r - dr, c - dc) === p) continue;
+        let len = 0; while (at(r + dr * len, c + dc * len) === p) len++;
+        want[p] += E.lineValue(len);
+      }
+    assert.deepEqual(s.totals, want);
+  }
+});
+
+const fill = (s) => { while (s.phase === 'play') s = E.place(s, s.board.indexOf(null)).state; return s; };
+test('الأوضاع: اللوحة وعدد الجولات وتناوب البداية', () => {
+  for (const [k, size, rounds, players] of [['2', 5, 2, 2], ['3', 5, 3, 3], ['4', 6, 4, 4], ['4t', 6, 4, 4]]) {
+    let s = E.createMatch(E.MODES[k]);
+    assert.equal(s.board.length, size * size);
+    for (let r = 0; r < rounds; r++) {
+      assert.equal(s.turn, r % players);
+      s = fill(s);
+      assert.equal(s.phase, r === rounds - 1 ? 'matchEnd' : 'roundEnd');
+      if (s.phase === 'roundEnd') s = E.nextRound(s);
+    }
+  }
+});
+test('الخانة المشغولة وغير الصالحة مرفوضة', () => {
+  const s = E.place(E.createMatch(E.MODES['2']), 3).state;
+  for (const bad of [3, -1, 25, 1.5, '4', null, undefined]) assert.equal(E.place(s, bad), null);
+});
+test('التخطي ينقل الدور ويزيد الخمول، والحركة تصفّره', () => {
+  let s = E.createMatch(E.MODES['2']);
+  s = E.skip(s).state; assert.deepEqual([s.turn, s.idle[0]], [1, 1]);
+  s = E.place(s, 0).state; s = E.place(s, 1).state; assert.equal(s.idle[0], 0);
+});
+test('إعادة الجولة تعيد المجموع إلى ما قبلها', () => {
+  let s = E.nextRound(fill(E.createMatch(E.MODES['2'])));
+  const before = s.totals;
+  assert.ok(before.some(Boolean));
+  for (const c of [0, 5, 1, 6, 2]) s = E.place(s, c).state;
+  assert.notDeepEqual(s.totals, before);
+  assert.deepEqual(E.restartRound(s).totals, before);
+});
+test('الفريقان: X+Y ضد O+Z، والـ MVP قد يكون من الخاسر', () => {
+  const r = E.results({ cfg: E.MODES['4t'], totals: [5, 12, 9, 1] });
+  assert.deepEqual([r.teams, r.winners, r.mvp, r.draw], [[14, 13], [0, 2], [1], false]);
+});
+test('التساوي يعطي مراكز مشتركة', () => {
+  const r = E.results({ cfg: E.MODES['3'], totals: [6, 6, 2] });
+  assert.deepEqual([r.ranking.map((x) => x.rank), r.draw], [[1, 1, 3], true]);
+});
