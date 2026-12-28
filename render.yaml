@@ -13,6 +13,4 @@ services:
         value: https://zjbqiiocufrchfgxkuuj.supabase.co
       - key: SUPABASE_PUBLISHABLE_KEY
         value: sb_publishable_E1-H_fWEG8MviQsKjoRz6A_48cgKeze
-      # السري يُكتب في صفحة Environment في Render فقط. من دونه تعمل الغرف بلا حسابات.
-      - key: SUPABASE_SECRET_KEY
-        sync: false
+      # أضف SUPABASE_SECRET_KEY من صفحة Environment في Render، ولا تكتبه هنا. من دونه تعمل الغرف بلا حسابات.
