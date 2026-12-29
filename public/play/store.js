@@ -58,6 +58,7 @@ export const stats = {
     return x && JSON.stringify(kinds) !== JSON.stringify(clean(x.sent) ?? {}) ? { device: x.dev, stats: kinds } : null;
   },
   sent(tag, kinds) { const b = books(); if (b[tag]) write('xoyz_stats', { ...b, [tag]: { ...b[tag], sent: kinds } }); },
+  move(from, to) { const { [from]: x, ...b } = books(); if (from && x && !b[to]) write('xoyz_stats', { ...b, [to]: x }); }, // تغيّر المعرّف نفسه
   drop(tag) { const { [tag]: _, ...b } = books(); write('xoyz_stats', b); },
   // ما في الخادم، وفوقه ما لم يصله من هذا الجهاز بعد.
   view(tag, server = {}) {

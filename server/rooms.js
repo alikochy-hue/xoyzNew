@@ -26,7 +26,10 @@ const isLeague = (mode) => mode.startsWith('league');
 
 export const cleanName = (v) =>
   String(v ?? '').replace(/[\p{Cc}\p{Cf}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 14) || 'لاعب';
+const isTag = (s) => /^[1-9]\d{7}$/.test(s);
 const goodPass = (s) => typeof s === 'string' && s.length >= MIN_PASS && s.length <= MAX_PASS;
+// نص رسالة: سطر واحد بلا رموز تحكم أو تقليب اتجاه. الوصلة الصفرية تبقى لأن الفارسية تحتاجها.
+export const cleanText = (v) => [...String(v ?? '').replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]+/gu, ' ').trim()].slice(0, 300).join('').toWellFormed();
 const newId = (n = 9) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, '-').replace(/\//g, '_');
 const newCode = () => String(10000 + crypto.getRandomValues(new Uint32Array(1))[0] % 90000);
 const emptySeat = () => ({ p: null, bot: 0, away: false, name: '', em: null });
@@ -164,25 +167,39 @@ export class Lobby {
       }
       case 'unranked': this.unqueue(p); p.send?.({ t: 'queue', waiting: false }); return;
 
-      case 'friends': return this.ask(p, () => this.sendFriends(p));
-      case 'befriend': return this.ask(p, async (db) => {
-        if (!p.user) return fail('login');
-        if (!/^#?[A-Za-z0-9]{5}$/.test(m.tag)) return fail('notag');
-        const ok = await db.befriend(p.user.id, '#' + m.tag.replace('#', '').toUpperCase());
-        return ok ? this.sendFriends(p) : fail('notag');
-      });
-      case 'unfriend': return this.ask(p, async (db) => {
-        if (!p.user || typeof m.tag !== 'string') return;
-        await db.unfriend(p.user.id, m.tag);
+      case 'friends': return this.ask(p, async (db) => { // seen: محادثة خرج منها للتو، تُعد مقروءة قبل القائمة
+        if (p.user && typeof m.seen === 'string' && isTag(m.seen)) await db.seen(p.user.id, m.seen);
         return this.sendFriends(p);
       });
-      case 'invite': return this.ask(p, async (db) => {
-        if (!p.user || !p.room || p.room.ranked || this.clock.now() - (p.inviteAt ?? -1e9) < 2000) return;
+      case 'befriend': return this.withTag(p, m, async (db) => {
+        if (!await db.befriend(p.user.id, m.tag)) return fail('notag');
+        const f = (await this.sendFriends(p)).find((x) => x.tag === m.tag), there = f ? this.devices(f.id) : [];
+        if (!there.length) return;
+        const list = await db.friends(f.id), back = list.find((x) => x.tag === p.user?.tag);
+        if (!back || back.blocked) return;
+        for (const q of there) { this.showFriends(q, list); q.send?.({ t: 'asked', name: p.name, pals: back.mine }); }
+      });
+      case 'unfriend': return this.withTag(p, m, async (db) => { await db.unfriend(p.user.id, m.tag); return this.sendFriends(p); });
+      case 'block': return this.withTag(p, m, async (db) => { await db.block(p.user.id, m.tag, m.on === true); return this.sendFriends(p); });
+      case 'find': return this.withTag(p, m, async (db) => {
+        const who = await db.find(p.user.id, m.tag);
+        return who ? p.send?.({ t: 'player', player: this.seenBy(who) }) : fail('notag');
+      });
+      case 'talk': return this.withTag(p, m, async (db) => {
+        const { id } = p.user, r = await db.talk(id, m.tag);
+        if (!r) return fail('notag');
+        p.send?.({ t: 'talk', player: this.seenBy(r.player), list: r.list });
+        this.unread(id, r.unread);
+      }, 'chats');
+      case 'seen': return this.withTag(p, m, async (db) => { const { id } = p.user; this.unread(id, await db.seen(id, m.tag)); }, 'chats');
+      case 'dm': {
+        const text = cleanText(m.text);
+        return text ? this.withTag(p, m, (db) => this.deliver(p, db, m.tag, text, null), 'chats') : undefined;
+      }
+      case 'invite': return this.withTag(p, m, (db) => {
+        if (!p.room || p.room.ranked || this.clock.now() - (p.inviteAt ?? -1e9) < 2000) return;
         p.inviteAt = this.clock.now();
-        const f = (await db.friends(p.user.id)).find((x) => x.tag === m.tag && x.mine && x.back);
-        if (!f || !p.room) return;
-        for (const q of this.devices(f.id)) if (q.room !== p.room) q.send({ t: 'invite', from: p.name, code: p.room.code });
-        p.send?.({ t: 'invited', name: f.name });
+        return this.deliver(p, db, m.tag, '', p.room.code);
       });
       default: return p.room?.handle(p, m, fail);
     }
@@ -195,23 +212,54 @@ export class Lobby {
       .map((r) => ({ code: r.code, host: r.host.name, mode: r.mode, theme: r.theme, taken: r.seats.filter((s) => s.p || s.bot).length, seats: r.seats.length }));
   }
 
-  // كل نداءات قاعدة البيانات تمر من هنا: حد 20 في الدقيقة لكل لاعب، والخطأ لا يُسقط اللعب.
-  async ask(p, fn) {
+  // كل نداءات قاعدة البيانات تمر من هنا: حد 20 في الدقيقة لكل لاعب، وللرسائل 40، والخطأ لا يُسقط اللعب.
+  async ask(p, fn, kind = 'calls') {
     const now = this.clock.now();
     if (!this.db) return p.send?.({ t: 'error', code: 'nodb' });
-    p.calls = (p.calls ?? []).filter((t) => now - t < 60_000);
-    if (p.calls.length >= 20) return p.send?.({ t: 'error', code: 'slow' });
-    p.calls.push(now);
+    p[kind] = (p[kind] ?? []).filter((t) => now - t < 60_000);
+    if (p[kind].length >= (kind === 'chats' ? 40 : 20)) return p.send?.({ t: 'error', code: 'slow' });
+    p[kind].push(now);
     try { return await fn(this.db); }
     catch (e) { this.log('db', e.message); p.send?.({ t: 'error', code: 'dbfail' }); }
   }
 
   devices(uid) { return [...this.players.values()].filter((q) => q.online && q.user?.id === uid); }
 
+  // طلب من لاعب دخل حسابه بشأن لاعب آخر يعرف معرّفه.
+  withTag(p, m, fn, kind) {
+    return this.ask(p, (db) => {
+      if (!p.user) return p.send?.({ t: 'error', code: 'login' });
+      if (typeof m.tag !== 'string' || !isTag(m.tag)) return p.send?.({ t: 'error', code: 'notag' });
+      return fn(db);
+    }, kind);
+  }
+
+  // ما يصل المتصفح عن لاعب آخر: بلا رقم حسابه الداخلي، ولا يظهر اتصاله إلا لصديق.
+  seenBy({ id, ...f }) { return { ...f, on: !!(f.mine && f.back) && this.devices(id).length > 0 }; }
+  showFriends(p, list) {
+    p.send?.({ t: 'friends', list: list.map((f) => this.seenBy(f)) });
+    this.unread(p.user.id, list.reduce((n, f) => n + (f.blocked ? 0 : f.unread + (f.back && !f.mine ? 1 : 0)), 0));
+  }
   async sendFriends(p) {
-    if (!p.user) return p.send?.({ t: 'error', code: 'login' });
+    if (!p.user) { p.send?.({ t: 'error', code: 'login' }); return []; }
     const list = await this.db.friends(p.user.id);
-    p.send?.({ t: 'friends', list: list.map(({ id, ...f }) => ({ ...f, on: f.mine && f.back && this.devices(id).length > 0 })) });
+    if (p.user) this.showFriends(p, list);
+    return list;
+  }
+  unread(uid, n) { for (const q of this.devices(uid)) { q.user = { ...q.user, unread: n }; q.send({ t: 'unread', n }); } }
+
+  // يحفظ الرسالة أو الدعوة، ثم يوصلها فوراً إلى أجهزة الطرفين المتصلة.
+  async deliver(p, db, tag, text, code) {
+    const from = p.user, room = p.room, r = await db.send(from.id, tag, text, code);
+    if (r.code !== 'ok') return p.send?.({ t: 'error', code: r.code });
+    const there = this.devices(r.to);
+    for (const q of this.devices(from.id)) q.send({ t: 'dm', tag, msg: { ...r.msg, mine: true } });
+    for (const q of there) {
+      q.send({ t: 'dm', tag: from.tag, name: from.name, msg: { ...r.msg, mine: false } });
+      if (code && q.room !== room) q.send({ t: 'invite', from: from.name, tag: from.tag, code });
+    }
+    this.unread(r.to, r.unread);
+    if (code) p.send?.({ t: 'invited', name: r.name, on: r.pals ? there.length > 0 : null });
   }
 
   // ---------- التصنيف ----------

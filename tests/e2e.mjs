@@ -147,7 +147,7 @@ const parts = {
       await p.goto(base + '/play/'); await p.locator('[data-a=friends]').waitFor();
       await act(p, 'profile'); await p.fill('#pname', name); await act(p, 'save-profile');
       await act(p, 'profile'); await act(p, 'login'); await shot(p, 'login'); sb.google(mail); await act(p, 'google');
-      await p.locator('.me small', { hasText: '#' }).waitFor(); await p.waitForFunction(() => localStorage.xoyz_auth && !location.search);
+      await p.locator('.me small', { hasText: /^ID [1-9]\d{7}$/ }).waitFor(); await p.waitForFunction(() => localStorage.xoyz_auth && !location.search);
       await p.getByText('أهلاً').waitFor();
     };
     await login(a, 'g1@t', 'علي'); await login(b, 'g2@t', 'سارة');
@@ -158,13 +158,24 @@ const parts = {
     await a.waitForFunction(() => /ترتيبك/.test(document.getElementById('payag')?.textContent)); await shot(a, 'ranked-result');
     await act(a, 'leave'); await act(a, 'ranks'); await a.locator('.ranks .mine').waitFor(); await shot(a, 'world');
     await act(a, 'home'); await act(b, 'leave');
-    const tag = await b.locator('.me small').first().textContent(), mine = await a.locator('.me small').first().textContent();
-    await act(a, 'friends'); await a.fill('#ftag', tag.trim()); await a.locator('.joinbox .btn').click(); await a.locator('.flist li').waitFor();
-    await act(b, 'friends'); await b.locator('[data-a=befriend]').click(); await b.locator('[data-a=invite]').waitFor(); await shot(b, 'friends');
-    await act(b, 'invite'); await a.locator('[data-a=join-invite]').click(); await a.locator('.code').waitFor(); await b.getByText('علي').first().waitFor();
-    assert.match(mine, /#/);
+    const tag = (await b.locator('.me small').first().textContent()).slice(3);
+    const ar = tag.replace(/\d/g, (d) => String.fromCharCode(0x660 + +d)), msg = (p, t) => p.locator('.msgs li p', { hasText: t }).last().waitFor(), say = async (p, t) => { await p.fill('#dm', t); await p.locator('.say .btn.main').click(); await msg(p, t); assert.equal(await p.inputValue('#dm'), ''); };
+    // يبحث بالمعرّف، ولو بأرقام عربية، فيراسله قبل أي صداقة
+    await act(a, 'friends'); await a.fill('#ftag', '123'); await a.locator('.joinbox .btn').click(); await a.getByText('المعرّف 8 أرقام').waitFor();
+    await a.fill('#ftag', ar); await a.locator('.joinbox .btn').click(); await a.locator('dialog .pid').waitFor(); await shot(a, 'player-card');
+    await a.locator('dialog [data-a=talk]').click(); await say(a, 'سلام، نلعب؟ <i>x</i>');
+    await b.locator('.links .badge').waitFor(); assert.equal(await b.locator('.links .badge').textContent(), '1'); await shot(b, 'unread');
+    await act(b, 'friends'); await b.locator('.flist .badge').waitFor(); await b.locator('.flist [data-a=talk]').click(); await msg(b, '<i>x</i>'); await say(b, 'أكيد، أرسل دعوة'); await msg(a, 'أرسل دعوة'); await say(a, 'ها هي'); await msg(b, 'ها هي'); await shot(b, 'chat');
+    // صداقة من بطاقة اللاعب، ثم دعوة
+    await act(a, 'find'); await a.locator('dialog [data-a=befriend]').click(); await b.getByText('طلب صداقة من').waitFor(); await act(b, 'friends'); await b.locator('.flist .badge').waitFor({ state: 'detached' }); await shot(b, 'friends-ask'); await b.locator('[data-a=befriend]').click(); await b.locator('.flist [data-a=invite]').waitFor(); await b.waitForTimeout(300); await shot(b, 'friends');
+    await act(b, 'invite'); await a.locator('dialog [data-a=join-invite]').waitFor(); await shot(a, 'invite'); await a.locator('dialog [data-a=join-invite]').click(); await a.locator('.code').waitFor(); await b.getByText('علي').first().waitFor();
     await a.reload(); await a.locator('.code').waitFor(); // الجلسة والغرفة باقيتان بعد التحديث
-    await act(a, 'leave'); await act(a, 'profile'); await shot(a, 'profile'); await act(a, 'delete-account'); await act(a, 'yes'); await a.getByText('حُذف حسابك').waitFor();
+    // الحظر يقطع الرسائل، ورفعه يعيدها
+    await act(b, 'leave'); await act(b, 'friends'); await b.locator('.flist [data-a=talk]').first().click(); await act(b, 'find'); await b.locator('dialog [data-a=block]').click(); await act(b, 'yes'); await b.getByText('المحظورون').waitFor(); await shot(b, 'blocked');
+    await act(a, 'leave'); await act(a, 'friends'); await a.locator('.flist [data-a=talk]').first().click(); await a.locator('.msgs li').nth(2).waitFor(); await a.fill('#dm', 'هل تسمعني'); await a.locator('.say .btn.main').click(); await a.getByText('لا يمكن مراسلة').waitFor(); assert.equal(await a.inputValue('#dm'), 'هل تسمعني');
+    await act(b, 'unblock'); await b.getByText('المحظورون').waitFor({ state: 'detached' }); await a.waitForTimeout(300); await a.locator('.say .btn.main').click(); await msg(a, 'هل تسمعني');
+    await act(a, 'friends'); await act(a, 'home'); await act(a, 'profile'); await shot(a, 'profile');
+    for (const [p, l] of [[b, 'en'], [b, 'fa']]) { await act(p, 'home'); await act(p, 'settings'); await p.locator(`[data-a=lang][data-v=${l}]`).click(); await act(p, 'close'); await act(p, 'friends'); await p.locator('.flist li').waitFor(); await shot(p, l + '-friends'); assert.ok(await p.evaluate(() => document.getElementById('app').scrollWidth <= innerWidth)); await p.locator('.flist [data-a=talk]').first().click(); await p.locator('.msgs li').nth(2).waitFor(); await act(p, 'find'); await p.locator('dialog .pid').waitFor(); await shot(p, l + '-card'); await act(p, 'close'); await shot(p, l + '-chat'); await act(p, 'friends'); } await act(a, 'delete-account'); await act(a, 'yes'); await a.getByText('حُذف حسابك').waitFor();
     assert.equal(await a.evaluate(() => localStorage.getItem('xoyz_auth')), null);
   },
   async 'حساب باسم وكلمة سر: إنشاء، واسم محجوز، ودخول من جهاز آخر'() {
@@ -229,7 +240,7 @@ const parts = {
     await p.locator('.gate .btn[data-v=en]').click(); await p.getByRole('button', { name: 'Create account' }).waitFor(); await shot(p, 'first-account');
     await p.locator('.gate .seg [data-v=fa]').click(); await p.getByText('حساب خود را بسازید').waitFor(); await shot(p, 'first-account-fa'); await p.locator('.gate .seg [data-v=en]').click(); await p.getByText('Set up your account').waitFor();
     await p.locator('[data-a=login][data-v=new]').click(); await p.fill('#lname', 'Emma'); await p.fill('#lpass', 'pass-123'); await p.locator('[data-f=login] .btn.main').click();
-    await p.getByText('Your account is ready').waitFor(); assert.match(await p.locator('.acct').innerText(), /Emma[^]*#[A-Z0-9]{5}/); await shot(p, 'first-ready');
+    await p.getByText('Your account is ready').waitFor(); assert.match(await p.locator('.acct').innerText(), /Emma[^]*\n[1-9]\d{7}\n/); await shot(p, 'first-ready');
     await act(p, 'close'); assert.equal(await p.locator('.hbar [data-a=login]').count(), 0); await p.reload(); await p.locator('.home .stats').waitFor(); // لا يُسأل مرة ثانية
     // بلا حساب: زر الحساب يبقى ظاهراً في الرئيسية والإعدادات
     for (const [w, h] of [[360, 640], [640, 360], [1366, 768]]) {

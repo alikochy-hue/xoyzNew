@@ -118,13 +118,13 @@ const installed = () => matchMedia('(display-mode:standalone)').matches || navig
 // ---------- الرئيسية ----------
 function home() {
   session?.destroy(); session = null;
-  const a = mine(), p = a ? { ...a, id: a.tag } : store.profile(), all = sum(...Object.values(myStats())), g = store.game.load(), l = store.league.load();
+  const a = mine(), p = a ?? store.profile(), all = sum(...Object.values(myStats())), g = store.game.load(), l = store.league.load();
   // لوحة حقيقية من وسط مباراة: رباعي للاعب الأول يوشك أن يصبح خماسياً.
   const demo = 'X.O.Y.X.OZ..X.OY..X.O.Z.', ems = heroEms();
   show('home', `
 <section class="home">
   <header class="hbar">
-    <button class="me" data-a="profile"><span class="ava">${piece(ems[0], 'X')}</span><span><b>${who(p.name || 'لاعب')}</b>${a ? `<small dir="ltr">${p.id}</small>` : `<small>${tr('بلا حساب')}</small>`}</span></button>
+    <button class="me" data-a="profile"><span class="ava">${piece(ems[0], 'X')}</span><span><b>${who(p.name || 'لاعب')}</b>${a ? `<small dir="ltr">${idOf(a.tag)}</small>` : `<small>${tr('بلا حساب')}</small>`}</span></button>
     ${a ? `<span class="stats"><span><b>${all.payag}</b> ${tr('Payag')}</span><span><b>${all.wins}</b> ${tr('فوز')}</span></span>` : `<button class="btn main small" data-a="login">${tr('إنشاء حساب')}</button>`}
     <button class="ib" data-a="settings" aria-label="${tr('الإعدادات')}">${icon('gear')}</button>
   </header>
@@ -140,7 +140,7 @@ function home() {
     <nav class="links">
       <button data-a="rules">${icon('book')}${tr('القواعد')}</button>
       <button data-a="ranks">${icon('cup')}${tr('الصدارة')}</button>
-      ${account.enabled() ? `<button data-a="friends">${icon('users')}${tr('الأصدقاء')}</button>` : ''}
+      ${account.enabled() ? `<button data-a="friends">${icon('users')}${tr('الأصدقاء')}${badge(me?.unread)}</button>` : ''}
       <button data-a="share-game">${icon('share')}${tr('شارك اللعبة')}</button>
       ${installed() ? '' : `<button data-a="install">${icon('down')}${tr('تثبيت')}</button>`}
     </nav>
@@ -168,7 +168,7 @@ const localRanks = () => {
 };
 const worldRanks = () => (top === null ? `<div class="empty"><p>${tr('جارٍ التحميل...')}</p></div>` : !top.length
   ? `<div class="empty"><h2>${tr('لا أحد في التصنيف بعد')}</h2><p>${tr('العب مباراة تصنيف لتكون الأول.')}</p><button class="btn main" data-a="ranked">${tr('ابحث عن خصم')}</button></div>`
-  : `<p class="hint">${tr('الترتيب حسب Payag في مباريات التصنيف، ثم مجموع الأهداف.')}${me && me.wins + me.draws + me.losses ? ` ${tr('ترتيبك {0}.', me.rank)}` : ''}</p><ol class="ranks world">${top.map((e) => `<li class="${me?.tag === e.tag ? 'mine' : ''}"><i>${e.rank}</i><span>${who(e.name)}<small dir="ltr">${esc(e.tag)}</small></span><small>${count(e.points, 'goal')}</small><b>${e.payag}</b></li>`).join('')}</ol>`);
+  : `<p class="hint">${tr('الترتيب حسب Payag في مباريات التصنيف، ثم مجموع الأهداف.')}${me && me.wins + me.draws + me.losses ? ` ${tr('ترتيبك {0}.', me.rank)}` : ''}</p><ol class="ranks world">${top.map((e) => `<li class="${me?.tag === e.tag ? 'mine' : ''}"><i>${e.rank}</i><span>${who(e.name)}<small dir="ltr">${idOf(e.tag)}</small></span><small>${count(e.points, 'goal')}</small><b>${e.payag}</b></li>`).join('')}</ol>`);
 function ranks() {
   const world = account.enabled() && rankTab === 'world';
   show('ranks', head(tr('لوحة الصدارة')) + `<div class="page">${account.enabled() ? `<div class="tabs"><button class="chip${world ? ' on' : ''}" data-a="tab" data-v="world">${tr('العالم')}</button><button class="chip${world ? '' : ' on'}" data-a="tab" data-v="local">${tr('هذا الجهاز')}</button></div>` : ''}<div id="ranklist">${world ? worldRanks() : localRanks()}</div></div>`);
@@ -194,7 +194,7 @@ function profileScreen() {
   const all = sum(...Object.values(stats));
   show('profile', head(tr('ملفك الشخصي')) + `<div class="page">
   <section class="joinbox"><label class="field" for="pname">${tr('الاسم')}</label><div class="row"><input id="pname" maxlength="14" value="${esc(a?.name ?? store.profile().name)}" placeholder="${tr('اسمك في اللعبة')}" autocomplete="nickname"><button class="btn main" data-a="save-profile">${tr('حفظ')}</button></div>
-  ${a ? `<div class="tagline"><span>${tr('معرّفك')} <b dir="ltr">${esc(a.tag)}</b></span>${stats.ranked?.matches ? `<span>${tr('ترتيبك العالمي')} <b>${a.rank}</b></span>` : ''}</div>`
+  ${a ? `${myId(a.tag)}${stats.ranked?.matches ? `<div class="tagline"><span>${tr('ترتيبك العالمي')} <b>${a.rank}</b></span></div>` : ''}`
     : `<p class="hint">${tr('تلعب الآن بلا حساب، فأرقامك على هذا الجهاز وحده. أنشئ حساباً لتبقى محفوظة وتنتقل معك إلى أي جهاز.')}</p><button class="btn main" data-a="login">${tr('حساب جديد أو دخول')}</button>`}</section>
   <h2>${tr('المجموع')}</h2>${statGrid(all)}
   <h2>${tr('الأوسمة')}</h2><div class="medals">${medal('star', 'نامدار', 'أكثر ربطات خماسية', all.namdar)}${medal('bolt', 'پهلوان', 'أعلى مجموع أهداف', all.pahlawan)}</div>
@@ -275,25 +275,83 @@ const needAccount = (why, then) => {
   return true;
 };
 
-// ---------- الأصدقاء ----------
+// ---------- الأصدقاء والرسائل ----------
+const idOf = (tag) => `ID ${esc(tag)}`;
+const digits = (v) => v.replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6f0).trim();
+const badge = (n) => (n ? `<i class="badge">${n > 99 ? '99+' : n}</i>` : '');
+const myId = (tag) => `<div class="myid"><span><small>${tr('معرّفك')}</small><b dir="ltr">${esc(tag)}</b></span><button class="ib" data-a="copy-id" aria-label="${tr('انسخ المعرّف')}">${icon('copy')}</button><button class="ib" data-a="share-id" aria-label="${tr('أرسل معرّفك')}">${icon('share')}</button></div>`;
 function friendsScreen() {
-  if (!needAccount(tr('سجّل الدخول لتضيف أصدقاءك بمعرّفهم وتدعوهم إلى غرفتك.'), friendsScreen)) return;
-  withAccount({ t: 'friends' });
+  if (!needAccount(tr('سجّل الدخول لتجد أصدقاءك بمعرّفهم وتراسلهم وتدعوهم إلى اللعب.'), friendsScreen)) return;
+  clearTimeout(seenTimer);
+  withAccount({ t: 'friends', ...(screen === 'talk' && { seen: talk.player.tag }) });
   drawFriends();
 }
 function drawFriends() {
-  const l = friends ?? [], pals = l.filter((f) => f.mine && f.back), asks = l.filter((f) => !f.mine), sent = l.filter((f) => f.mine && !f.back);
-  const typed = document.getElementById('ftag')?.value ?? '';
-  const row = (f, act) => `<li><span>${who(f.name)}<small dir="ltr">${esc(f.tag)}</small></span><small>${f.payag} ${tr('Payag')}</small>${act}</li>`;
-  const drop = (f) => `<button class="chip" data-a="unfriend" data-v="${esc(f.tag)}">${tr('إزالة')}</button>`;
+  const l = friends ?? [], free = l.filter((f) => !f.blocked), pals = free.filter((f) => f.mine && f.back), asks = free.filter((f) => f.back && !f.mine);
+  const sent = free.filter((f) => f.mine && !f.back), others = free.filter((f) => !f.mine && !f.back), blocked = l.filter((f) => f.blocked);
+  const typed = document.getElementById('ftag')?.value ?? '', a = mine();
+  const row = (f, act = '') => `<li><button class="pal" data-a="talk" data-v="${f.tag}"><span><b>${who(f.name)}</b>${f.on ? `<em>${tr('متصل')}</em>` : ''}</span>${f.at && !f.blocked ? `<small>${f.sent ? tr('أنت') + ': ' : ''}<bdi>${f.room ? tr('دعوة للعب') : esc(f.last)}</bdi></small>` : `<small dir="ltr">${idOf(f.tag)}</small>`}</button>${badge(f.unread)}${act}</li>`;
+  const list = (title, rows, act) => (rows.length ? `<h2>${title}</h2><ul class="flist">${rows.map((f) => row(f, act?.(f))).join('')}</ul>` : '');
+  const chip = (act, label, on) => (f) => `<button class="chip${on ? ' on' : ''}" data-a="${act}" data-v="${f.tag}">${label}</button>`;
   show('friends', head(tr('الأصدقاء')) + `<div class="page">
-  <form class="joinbox" data-f="friend" novalidate><label class="field" for="ftag">${tr('أضف صديقاً بمعرّفه')}</label><div class="row"><input id="ftag" dir="ltr" maxlength="6" placeholder="#XZ892" autocomplete="off" autocapitalize="characters" value="${esc(typed)}"><button class="btn main">${tr('أضف')}</button></div>
-  <p class="hint">${tr('معرّفك {0}. تكتمل الصداقة حين يضيف كل منكما الآخر.', `<b dir="ltr">${me ? esc(me.tag) : '...'}</b>`)}</p></form>
-  ${asks.length ? `<h2>${tr('أضافوك')}</h2><ul class="flist">${asks.map((f) => row(f, `<button class="chip on" data-a="befriend" data-v="${esc(f.tag)}">${tr('أضفه')}</button>${drop(f)}`)).join('')}</ul>` : ''}
-  ${pals.length ? `<h2>${tr('أصدقاؤك')}</h2><ul class="flist">${pals.map((f) => row(f, (f.on ? `<button class="chip on" data-a="invite" data-v="${esc(f.tag)}">${tr('ادعُه')}</button>` : `<small>${tr('غير متصل')}</small>`) + drop(f))).join('')}</ul>` : ''}
-  ${sent.length ? `<h2>${tr('بانتظار أن يضيفوك')}</h2><ul class="flist">${sent.map((f) => row(f, drop(f))).join('')}</ul>` : ''}
+  ${a ? myId(a.tag) : ''}
+  <form class="joinbox" data-f="friend" novalidate><label class="field" for="ftag">${tr('ابحث عن لاعب بمعرّفه')}</label><div class="row"><input id="ftag" dir="ltr" inputmode="numeric" maxlength="12" placeholder="12345678" autocomplete="off" value="${esc(typed)}"><button class="btn main">${tr('ابحث')}</button></div>
+  <p class="hint">${tr('راسله أو ادعه إلى اللعب أو أضفه صديقاً.')}</p></form>
+  ${list(tr('طلبات صداقة'), asks, (f) => chip('befriend', tr('قبول'), true)(f) + chip('unfriend', tr('رفض'))(f))}
+  ${list(tr('أصدقاؤك'), pals, (f) => (f.on ? chip('invite', tr('ادعُه'), true)(f) : ''))}
+  ${list(tr('رسائل من لاعبين آخرين'), others)}
+  ${list(tr('طلبات أرسلتها'), sent, chip('unfriend', tr('إلغاء')))}
+  ${list(tr('المحظورون'), blocked, chip('unblock', tr('إلغاء الحظر')))}
   ${friends === null ? `<p class="hint">${tr('جارٍ التحميل...')}</p>` : l.length ? '' : `<div class="empty"><h2>${tr('لا أصدقاء بعد')}</h2><p>${tr('أرسل معرّفك لصديقك واطلب معرّفه.')}</p></div>`}</div>`);
 }
+function playerCard(p) {
+  const btn = (act, label, ic = '', cls = '') => `<button class="btn ${cls}" data-a="${act}" data-v="${p.tag}">${ic && icon(ic)} ${label}</button>`;
+  dialog(`<h2>${who(p.name)}</h2><p class="pid"><b dir="ltr">${idOf(p.tag)}</b>${p.on ? `<em>${tr('متصل')}</em>` : ''}</p>
+  <dl class="pstats">${[['رصيد التصنيف', p.payag], ['مباريات أونلاين', p.matches], ['فوز أونلاين', p.wins], ...(p.rank ? [['الترتيب العالمي', p.rank]] : [])].map(([k, v]) => `<div><dt>${tr(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
+  ${p.blocked ? btn('unblock', tr('إلغاء الحظر'), '', 'main') : `<div class="row">${btn('talk', tr('رسالة'), 'chat', 'main')}${btn('invite', tr('دعوة للعب'), 'play')}</div>
+  ${p.mine && p.back ? '' : p.mine ? `<p class="hint">${tr('أرسلت له طلب صداقة ولم يرد بعد.')}</p>` : btn('befriend', p.back ? tr('قبول طلب الصداقة') : tr('إضافة صديق'), 'users')}
+  <div class="row">${p.mine ? btn('unfriend', p.back ? tr('إزالة من الأصدقاء') : tr('إلغاء الطلب'), '', 'quiet') : ''}${btn('block', tr('حظر'), '', 'quiet')}</div>`}
+  <button class="btn quiet" data-a="close">${tr('إغلاق')}</button>`);
+}
+let talk = null, sending = false, seenTimer = null; // المحادثة المفتوحة { player, list }
+function openTalk(tag) {
+  closeDialog();
+  talk = { player: (friends ?? []).find((f) => f.tag === tag) ?? found ?? { tag, name: '' }, list: null };
+  if (talk.player.tag !== tag) talk.player = { tag, name: '' };
+  sending = false;
+  withAccount({ t: 'talk', tag });
+  drawTalk();
+}
+const bubbleOf = (m) => {
+  const at = new Date(m.at), today = at.toDateString() === new Date().toDateString(), fresh = Date.now() - at < 3_600_000;
+  return `<li class="${m.mine ? 'mine' : ''}"><p dir="auto">${m.room ? tr('دعوة للعب، غرفة {0}', `<bdi>${esc(m.room)}</bdi>`) : esc(m.body)}</p>${m.room && !m.mine && fresh ? `<button class="chip on" data-a="join-invite" data-v="${esc(m.room)}">${tr('انضم')}</button>` : ''}<time>${at.toLocaleString(locale(), { ...(today ? {} : { day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit' })}</time></li>`;
+};
+function drawTalk() {
+  const { player: p, list } = talk, typed = document.getElementById('dm')?.value ?? '';
+  show('talk', `<div class="talk"><header class="top"><button class="ib" data-a="friends" aria-label="${tr('رجوع')}">${icon('back')}</button><h1>${who(p.name || '...')}<small dir="ltr">${idOf(p.tag)}</small></h1>${p.on ? `<em>${tr('متصل')}</em>` : ''}<button class="ib" data-a="find" data-v="${p.tag}" aria-label="${tr('بطاقة اللاعب')}">${icon('menu')}</button></header>
+  <ul class="msgs">${list === null ? `<li class="note">${tr('جارٍ التحميل...')}</li>` : list.length ? list.map(bubbleOf).join('') : `<li class="note">${tr('لا رسائل بعد. اكتب أول رسالة.')}</li>`}</ul>
+  ${p.blocked ? `<div class="say"><button class="btn" data-a="unblock" data-v="${p.tag}">${tr('إلغاء الحظر')}</button></div>`
+    : `<form class="say" data-f="dm" novalidate><button type="button" class="ib" data-a="invite" data-v="${p.tag}" aria-label="${tr('دعوة للعب')}">${icon('play')}</button><input id="dm" dir="auto" maxlength="300" enterkeyhint="send" autocomplete="off" placeholder="${tr('اكتب رسالة')}" aria-label="${tr('اكتب رسالة')}" value="${esc(typed)}"><button class="btn main"${sending ? ' disabled' : ''}>${tr('إرسال')}</button></form>`}</div>`);
+  const ul = app.querySelector('.msgs'); ul.scrollTop = ul.scrollHeight;
+}
+function onDm(m) {
+  const open = screen === 'talk' && talk.player.tag === m.tag;
+  if (open && talk.list && !talk.list.some((x) => x.id === m.msg.id)) {
+    talk.list.push(m.msg);
+    if (m.msg.mine && sending) { sending = false; document.getElementById('dm').value = ''; }
+    const ul = app.querySelector('.msgs'), low = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 120;
+    ul.querySelector('.note')?.remove(); ul.insertAdjacentHTML('beforeend', bubbleOf(m.msg));
+    if (low || m.msg.mine) ul.scrollTop = ul.scrollHeight;
+    const go = app.querySelector('.say .btn.main'); if (go) go.disabled = sending;
+  }
+  if (screen === 'friends') withAccount({ t: 'friends' });
+  if (m.msg.mine) return;
+  if (!m.msg.room) sfx('chat');
+  if (open) { clearTimeout(seenTimer); seenTimer = setTimeout(() => { if (screen === 'talk' && talk.player.tag === m.tag) net?.send({ t: 'seen', tag: m.tag }); }, 1200); }
+  else if (!m.msg.room) toast(`${showName(m.name)}: ${m.msg.body.length > 60 ? m.msg.body.slice(0, 60) + '…' : m.msg.body}`);
+}
+function setUnread(n) { if (me) me.unread = n; if (screen === 'home') { const b = app.querySelector('.links [data-a=friends]'); b?.querySelector('.badge')?.remove(); b?.insertAdjacentHTML('beforeend', badge(n)); } }
+let found = null; // آخر لاعب بُحث عنه
 
 // ---------- الإعداد ----------
 function openSetup(kind) {
@@ -505,6 +563,8 @@ function onMe(m) {
   if (m.deleted && me) store.stats.drop(me.tag);
   me = m.me;
   if (me) {
+    const was = store.account.load();
+    if (was?.id === me.id && was.tag !== me.tag) store.stats.move(was.tag, me.tag);
     store.account.save(me);
     store.stats.claim(me.tag);
     if (m.synced && m.synced === flying?.n) { store.stats.sent(me.tag, flying.kinds); flying = null; }
@@ -519,6 +579,7 @@ function onMe(m) {
   if (screen === 'profile' && !document.activeElement?.matches('input')) profileScreen();
   if (screen === 'ranks') ranks();
   if (screen === 'friends') { if (me) drawFriends(); else home(); }
+  if (screen === 'talk' && !me) home();
   if (first && freshLogin) {
     if (typeof freshLogin === 'string' && ['home', 'friends', 'online', 'ranks', 'profile'].includes(screen)) { card = freshLogin; net.send({ t: 'recovery' }); }
     else toast(tr('أهلاً {0}، معرّفك {1}', me.name, ltr(me.tag)));
@@ -553,15 +614,20 @@ function onNet(m) {
   if (m.t === 'rooms') { rooms = m.list; return drawRooms(); }
   if (m.t === 'top') { top = m.list; if (screen === 'ranks') ranks(); return; }
   if (m.t === 'friends') { friends = m.list; if (screen === 'friends') drawFriends(); return; }
-  if (m.t === 'invited') return toast(tr('أُرسلت الدعوة إلى {0}', showName(m.name)));
+  if (m.t === 'player') { found = m.player; return playerCard(found); }
+  if (m.t === 'talk') { if (screen === 'talk' && talk.player.tag === m.player.tag) { talk = { player: m.player, list: m.list }; drawTalk(); } return; }
+  if (m.t === 'dm') return onDm(m);
+  if (m.t === 'unread') return setUnread(m.n);
+  if (m.t === 'asked') { sfx('chat'); return toast(tr(m.pals ? 'أنت و{0} صديقان الآن' : 'طلب صداقة من {0}', showName(m.name))); }
+  if (m.t === 'invited') return toast(tr(m.on === false ? '{0} غير متصل الآن. ستصله الدعوة حين يفتح اللعبة' : 'أُرسلت الدعوة إلى {0}', showName(m.name)));
   if (m.t === 'invite') {
     if (dlg.open || remote?.msg?.phase === 'play') return toast(tr('{0} يدعوك إلى الغرفة {1}', showName(m.from), m.code));
     sfx('chat');
-    return dialog(`<h2>${tr('{0} يدعوك للعب', who(m.from))}</h2><p>${tr('غرفة رقم {0}.', esc(m.code))}${session ? ' ' + tr('تبقى مباراتك الحالية محفوظة.') : ''}</p><div class="row"><button class="btn main" data-a="join-invite" data-v="${esc(m.code)}">${tr('انضم')}</button><button class="btn" data-a="close">${tr('لاحقاً')}</button></div>`);
+    return dialog(`<h2>${tr('{0} يدعوك للعب', who(m.from))}</h2><p class="pid" dir="ltr">${idOf(m.tag)}</p><p>${tr('غرفة رقم {0}.', esc(m.code))}${session ? ' ' + tr('تبقى مباراتك الحالية محفوظة.') : ''}</p><div class="row"><button class="btn main" data-a="join-invite" data-v="${esc(m.code)}">${tr('انضم')}</button><button class="btn" data-a="close">${tr('لاحقاً')}</button></div>`);
   }
   if (m.t === 'queue') { if (!m.waiting) queued = null; return; }
   if (m.t === 'status') {
-    if (m.state === 'ready') { if (screen === 'queue') withAccount({ t: 'ranked' }, true); if (account.signedIn()) authenticate(); return; }
+    if (m.state === 'ready') { if (screen === 'talk') { sending = false; withAccount({ t: 'talk', tag: talk.player.tag }, true); } if (screen === 'queue') withAccount({ t: 'ranked' }, true); if (account.signedIn()) authenticate(); return; }
     status = m.state;
     document.body.classList.toggle('offline', status === 'lost' && !!remote?.msg);
     if (status === 'lost' && m.tries === 2 && !remote?.msg && (net.queue.length || queued)) toast(tr('تعذر الاتصال، أعيد المحاولة. قد يحتاج الخادم دقيقة ليستيقظ'));
@@ -576,8 +642,9 @@ function onNet(m) {
   if (m.t === 'error' && ['noroom', 'full'].includes(m.code) && !remote?.msg) { pendingCode = null; clearLink(); if (screen === 'invited') onlineScreen(); }
   if (m.t === 'signup' || m.t === 'recover') return onSignup(m.code);
   if (m.t === 'recovery') { accountCard(m.code); card = null; return; }
+  if (m.t === 'error' && sending) { sending = false; const b = app.querySelector('.say .btn.main'); if (b) b.disabled = false; }
   if (m.t === 'error' && signing) { signing = null; loginBusy(false); }
-  if (m.t === 'error') return toast({ noroom: tr('لا توجد غرفة بهذا الرمز'), full: tr('الغرفة ممتلئة'), busy: tr('الخادم مزدحم، حاول لاحقاً'), taken: tr('اختاره لاعب آخر'), empty: tr('أكمل المقاعد بأصدقاء أو روبوتات أولاً'), crowded: tr('عدد اللاعبين أكبر من هذا الوضع'), slow: tr('محاولات كثيرة، انتظر دقيقة'), login: tr('سجّل الدخول أولاً'), nodb: tr('الحسابات غير مفعّلة على هذا الخادم'), notag: tr('لا يوجد لاعب بهذا المعرّف'), dbfail: tr('تعذر الوصول إلى الحسابات، حاول بعد قليل'), notsaved: tr('لم تُحفظ نتيجة المباراة بسبب عطل في الخادم') }[m.code] ?? tr('حدث خطأ'));
+  if (m.t === 'error') return toast({ noroom: tr('لا توجد غرفة بهذا الرمز'), full: tr('الغرفة ممتلئة'), busy: tr('الخادم مزدحم، حاول لاحقاً'), taken: tr('اختاره لاعب آخر'), empty: tr('أكمل المقاعد بأصدقاء أو روبوتات أولاً'), crowded: tr('عدد اللاعبين أكبر من هذا الوضع'), slow: tr('محاولات كثيرة، انتظر دقيقة'), login: tr('سجّل الدخول أولاً'), nodb: tr('الحسابات غير مفعّلة على هذا الخادم'), notag: tr('لا يوجد لاعب بهذا المعرّف'), blocked: tr('لا يمكن مراسلة هذا اللاعب'), wait: tr('أرسلت 3 رسائل. انتظر حتى يرد عليك أو يقبل صداقتك'), dbfail: tr('تعذر الوصول إلى الحسابات، حاول بعد قليل'), notsaved: tr('لم تُحفظ نتيجة المباراة بسبب عطل في الخادم') }[m.code] ?? tr('حدث خطأ'));
   if (m.t === 'left') { if (remote) remote.msg = null; clearLink(); if (m.kicked) toast(tr('أخرجك المضيف من الغرفة')); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
   if (m.t === 'chat') { if (!muted.has(m.from) && remote?.msg) { bubble(m); sfx('chat'); } return; }
   if (m.t === 'room') onRoom(m);
@@ -773,8 +840,19 @@ const A = {
   google: () => account.withGoogle().catch(() => toast(tr('تعذر فتح صفحة الدخول'))),
   signout: () => { account.signOut(); net?.send({ t: 'signout' }); me = friends = null; closeDialog(); home(); toast(tr('سجّلت الخروج')); },
   'delete-account': async () => { if (await ask(tr('حذف الحساب نهائياً؟'), tr('تُحذف من الخادم أرقامك كلها وترتيبك وأصدقاؤك، ولا يمكن استرجاعها.'), tr('احذف حسابي'))) net.send({ t: 'delete-account', tag: me.tag }); },
-  friends: friendsScreen, befriend: (v) => net.send({ t: 'befriend', tag: v }), unfriend: (v) => net.send({ t: 'unfriend', tag: v }),
+  friends: friendsScreen, talk: openTalk, find: (v) => withAccount({ t: 'find', tag: v }),
+  befriend: (v) => { closeDialog(); withAccount({ t: 'befriend', tag: v }); if (!friends?.find((f) => f.tag === v)?.back) toast(tr('أُرسل طلب الصداقة')); },
+  unfriend: (v) => { closeDialog(); withAccount({ t: 'unfriend', tag: v }); },
+  block: async (v) => { if (await ask(tr('حظر هذا اللاعب؟'), tr('لن تصلك رسائله ولا دعواته، وتنتهي الصداقة بينكما.'), tr('حظر'))) { withAccount({ t: 'block', tag: v, on: true }); friendsScreen(); } },
+  unblock: (v) => { closeDialog(); withAccount({ t: 'block', tag: v, on: false }); if (screen === 'talk') openTalk(v); },
+  'copy-id': () => copy(mine().tag, tr('نُسخ المعرّف')),
+  'share-id': async () => {
+    const text = tr('معرّفي في X·O·Y·Z هو {0}. أضفني والعب معي!', ltr(mine().tag)), url = base() + location.pathname;
+    if (!navigator.share) return copy(`${text}\n${url}`, tr('نُسخ المعرّف'));
+    try { await navigator.share({ title: 'X·O·Y·Z', text, url }); } catch (e) { if (e.name !== 'AbortError') copy(`${text}\n${url}`, tr('نُسخ المعرّف')); }
+  },
   invite: (v) => {
+    closeDialog();
     if (!remote.msg) { net.send({ t: 'create', mode: '2' }); }
     net.send({ t: 'invite', tag: v });
   },
@@ -894,7 +972,19 @@ document.addEventListener('change', (e) => {
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target.dataset.f;
-  if (f === 'friend') { const v = document.getElementById('ftag').value.trim(); if (!/^#?[a-z0-9]{5}$/i.test(v)) return toast(tr('المعرّف 5 خانات، مثل {0}', ltr('#XZ892'))); document.getElementById('ftag').value = ''; return net.send({ t: 'befriend', tag: v }); }
+  if (f === 'friend') {
+    const v = digits(document.getElementById('ftag').value).replace(/\D/g, '');
+    if (!/^[1-9]\d{7}$/.test(v)) return toast(tr('المعرّف 8 أرقام، مثل {0}', '12345678'));
+    if (v === mine()?.tag) return toast(tr('هذا معرّفك أنت'));
+    return A.find(v);
+  }
+  if (f === 'dm') {
+    const text = document.getElementById('dm').value.trim();
+    if (!text || sending) return;
+    if (!net?.ready || !me) return toast(tr('لا اتصال الآن، حاول بعد قليل'));
+    sending = true; app.querySelector('.say .btn.main').disabled = true;
+    return net.send({ t: 'dm', tag: talk.player.tag, text });
+  }
   if (f === 'login') {
     const name = document.getElementById('lname').value.trim(), pass = document.getElementById('lpass').value;
     if (!goodName(name)) return toast(tr('اكتب اسم دخول من حرفين إلى 14، بلا رموز'));
@@ -917,7 +1007,7 @@ document.addEventListener('submit', (e) => {
       () => { loginBusy(false); toast(tr('لم تتغير كلمة السر. سجّل الخروج وادخل ثم حاول مرة أخرى')); });
   }
   if (f !== 'join' || !saveOnlineName()) return;
-  const code = document.getElementById('code').value.replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6f0).trim();
+  const code = digits(document.getElementById('code').value);
   if (!/^\d{5}$/.test(code)) return toast(tr('الرمز 5 أرقام'));
   go({ t: 'join', code });
 });

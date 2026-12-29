@@ -1,5 +1,6 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Lobby, T } from '../server/rooms.js';
 import { connectDb } from '../server/db.js';
 import { fakeSupabase, SECRET, PUBLIC } from './fake-supabase.js';
@@ -26,7 +27,7 @@ const move = (us) => { for (const u of us) { const r = u.room; if (r?.match?.pha
 
 test('دخول: حساب جديد بمعرّف فريد، والرجوع يعيد نفس الحساب واسمه', async () => {
   const { user } = world(), a = await user('علي', 'a1@t'), b = await user('اسم آخر', 'a1@t');
-  assert.match(a.of('me').me.tag, /^#[A-Z0-9]{5}$/);
+  assert.match(a.of('me').me.tag, /^[1-9]\d{7}$/);
   assert.deepEqual([b.of('me').me.tag, b.of('me').me.name, b.p.name], [a.of('me').me.tag, 'علي', 'علي']);
 });
 test('رمز دخول مزور مرفوض', async () => {
@@ -168,16 +169,61 @@ test('لوحة الصدارة العالمية مرتبة بـ Payag ولا تك
   const l = a.of('top').list; assert.ok(l.length >= 2);
   assert.deepEqual(l.map((x) => x.payag), l.map((x) => x.payag).sort((x, y) => y - x)); assert.equal(l[0].id, undefined);
 });
-test('الأصدقاء: تكتمل بالإضافة المتبادلة، ثم الدعوة إلى الغرفة', async () => {
-  const { user, clock } = world(), a = await user('ف1', 'f1@t'), b = await user('ف2', 'f2@t');
+test('الأصدقاء: تكتمل بالإضافة المتبادلة، ويصل الطلب والقبول فوراً', async () => {
+  const { user } = world(), a = await user('ف1', 'f1@t'), b = await user('ف2', 'f2@t');
   const ta = a.of('me').me.tag, tb = b.of('me').me.tag;
-  await a.do('befriend', { tag: tb.slice(1).toLowerCase() });
-  assert.deepEqual([a.of('friends').list[0].back, a.of('friends').list[0].on], [false, false]); // لا تظهر حالته قبل موافقته
-  a.do('create', { mode: '2' }); await a.do('invite', { tag: tb }); assert.equal(b.of('invite'), undefined);
-  await b.do('befriend', { tag: ta }); await a.do('friends'); assert.equal(a.of('friends').list[0].on, true);
-  clock.advance(3000); await a.do('invite', { tag: tb }); assert.equal(b.of('invite').code, a.room.code);
+  await a.do('befriend', { tag: tb });
+  assert.deepEqual([a.of('friends').list[0].back, a.of('friends').list[0].on, a.of('friends').list[0].id], [false, false, undefined]); // لا تظهر حالته قبل موافقته
+  assert.deepEqual([b.of('asked').name, b.of('asked').pals, b.of('unread').n, b.of('friends').list[0].back], ['ف1', false, 1, true]);
+  await b.do('befriend', { tag: ta }); assert.deepEqual([a.of('asked').pals, a.of('friends').list[0].on, b.of('unread').n], [true, true, 0]);
   await a.do('unfriend', { tag: tb }); await b.do('friends'); assert.equal(b.of('friends').list.length, 0);
-  await a.do('befriend', { tag: ta }); assert.equal(a.of('error').code, 'notag');
+  for (const tag of [ta, '#XZ892', '00000000', 5, null, [tb]]) { a.inbox.length = 0; await a.do('befriend', { tag }); assert.equal(a.of('error').code, 'notag'); }
+});
+test('البحث بالمعرّف: بطاقة لاعب بلا بيانات خاصة، ولا يظهر اتصاله لغير صديق', async () => {
+  const { user } = world(), a = await user('ب1', 'find1@t'), b = await user('ب2', 'find2@t'), guest = await user('ضيف');
+  await a.do('find', { tag: b.of('me').me.tag });
+  assert.deepEqual(a.of('player').player, { tag: b.of('me').me.tag, name: 'ب2', payag: 0, rank: null, matches: 0, wins: 0, mine: false, back: false, blocked: false, on: false });
+  await a.do('find', { tag: a.of('me').me.tag }); assert.equal(a.of('error').code, 'notag');
+  for (const [t, x] of [['find', {}], ['dm', { text: 'x' }], ['talk', {}], ['invite', {}], ['block', { on: true }]]) { guest.inbox.length = 0; await guest.do(t, { tag: b.of('me').me.tag, ...x }); assert.equal(guest.of('error').code, 'login', t); }
+});
+test('الرسائل: تصل فوراً وتنتظر الغائب، وغير الصديق يرسل 3 حتى يُرد عليه', async () => {
+  const { user, clock } = world(), a = await user('ر1', 'm1@t'), b = await user('ر2', 'm2@t'), b2 = await user('ر2', 'm2@t');
+  const ta = a.of('me').me.tag, tb = b.of('me').me.tag, say = (u, tag, text) => u.do('dm', { tag, text });
+  await say(a, tb, '  سلام\u202e\nمی\u200cخواهم <b>  ');
+  for (const u of [b, b2]) assert.deepEqual([u.of('dm').tag, u.of('dm').name, u.of('dm').msg.body, u.of('dm').msg.mine, u.of('unread').n], [ta, 'ر1', 'سلام می\u200cخواهم <b>', false, 1]);
+  assert.deepEqual([a.of('dm').tag, a.of('dm').msg.mine], [tb, true]);
+  await say(a, tb, '   '); assert.equal(b.inbox.filter((m) => m.t === 'dm').length, 1);
+  await say(a, tb, '😀'.repeat(400)); assert.equal([...b.of('dm').msg.body].length, 300);
+  a.do('create', { mode: '2' }); await a.do('invite', { tag: tb }); // الدعوة رسالة ثالثة، وتصل لغير صديق
+  assert.deepEqual([b.of('invite').code, b.of('invite').tag, b.of('dm').msg.room, a.of('invited').on], [a.room.code, ta, a.room.code, null]);
+  await say(a, tb, 'رابعة'); assert.equal(a.of('error').code, 'wait');
+  await b.do('talk', { tag: ta }); assert.deepEqual([b.of('talk').list.length, b.of('talk').list[0].mine, b.of('talk').player.name, b2.of('unread').n], [3, false, 'ر1', 0]);
+  await say(b, ta, 'أهلاً'); await say(a, tb, 'رابعة'); assert.equal(b.of('dm').msg.body, 'رابعة');
+  await b.do('seen', { tag: ta }); assert.equal(b.of('unread').n, 0);
+  b.drop(); b2.drop(); await say(a, tb, 'وأنت غائب'); clock.advance(3000); await a.do('invite', { tag: tb }); assert.equal(a.of('invited').on, null);
+  const back = await user('ر2', 'm2@t'); assert.equal(back.of('me').me.unread, 2); await back.do('friends');
+  assert.deepEqual([back.of('friends').list[0].tag, back.of('friends').list[0].unread, back.of('friends').list[0].room], [ta, 2, a.room.code]);
+  await back.do('friends', { seen: ta }); assert.deepEqual([back.of('friends').list[0].unread, back.of('unread').n], [0, 0]);
+});
+test('الحظر: ينهي الصداقة ويمنع الرسائل والدعوات والطلبات، ورفعه يعيدها', async () => {
+  const { user } = world(), a = await user('ح1', 'k1@t'), b = await user('ح2', 'k2@t'), ta = a.of('me').me.tag, tb = b.of('me').me.tag;
+  await a.do('befriend', { tag: tb }); await b.do('befriend', { tag: ta }); await a.do('dm', { tag: tb, text: 'x' });
+  await b.do('block', { tag: ta, on: true }); assert.deepEqual([b.of('friends').list[0].blocked, b.of('friends').list[0].mine, b.of('unread').n], [true, false, 0]);
+  b.inbox.length = 0; await a.do('dm', { tag: tb, text: 'y' }); assert.equal(a.of('error').code, 'blocked');
+  a.do('create', { mode: '2' }); await a.do('invite', { tag: tb }); await a.do('befriend', { tag: tb }); assert.deepEqual(b.inbox, []);
+  await b.do('friends'); assert.equal(b.of('unread').n, 0);
+  await b.do('block', { tag: ta, on: false }); await a.do('dm', { tag: tb, text: 'z' }); assert.equal(b.of('dm').msg.body, 'z');
+});
+test('المعرّفات القديمة تصير أرقاماً مرة واحدة، والقديم من الرسائل يُحذف', async () => {
+  const { user } = world(), a = await user('ق1', 'old1@t'), b = await user('ق2', 'old2@t'), id = a.p.user.id, sql = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  await sb.pg.exec("alter table xoyz_players drop constraint xoyz_players_tag_digits; alter table xoyz_players add constraint xoyz_players_tag_check check (true)");
+  await sb.pg.query("update xoyz_players set tag = '#HDX9C', payag = 7 where id = $1", [id]);
+  const others = async () => (await sb.pg.query('select id, tag from xoyz_players where id <> $1 order by id', [id])).rows, before = await others();
+  await sb.pg.exec(sql); const read = async () => (await sb.pg.query('select tag, payag from xoyz_players where id = $1', [id])).rows[0], now = await read();
+  assert.match(now.tag, /^[1-9]\d{7}$/); assert.equal(now.payag, 7); assert.deepEqual(await others(), before);
+  await sb.pg.exec(sql); assert.deepEqual(await read(), now);
+  await a.do('dm', { tag: b.of('me').me.tag, text: 'قديمة' }); await sb.pg.exec("update xoyz_messages set at = now() - interval '91 days' where body = 'قديمة'");
+  await b.do('dm', { tag: now.tag, text: 'جديدة' }); await b.do('talk', { tag: now.tag }); assert.deepEqual(b.of('talk').list.map((m) => m.body), ['جديدة']);
 });
 test('حذف الحساب يزيل بياناته', async () => {
   const { user } = world(), a = await user('ح', 'del@t'), tag = a.of('me').me.tag;

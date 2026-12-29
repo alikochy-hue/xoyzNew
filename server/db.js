@@ -36,6 +36,11 @@ export function connectDb({ url: raw, publicKey, secret, sign, fetch = globalThi
     friends: (uid) => run('friends_of', { uid }),
     befriend: (uid, other_tag) => run('befriend', { uid, other_tag }),
     unfriend: (uid, other_tag) => run('unfriend', { uid, other_tag }),
+    find: (uid, other_tag) => run('find', { uid, other_tag }),
+    send: (uid, other_tag, txt, room_code) => run('send', { uid, other_tag, txt, room_code }), // code: 'ok' أو 'notag' أو 'blocked' أو 'wait'
+    talk: (uid, other_tag) => run('talk', { uid, other_tag }),
+    seen: (uid, other_tag) => run('seen', { uid, other_tag }), // يعيد ما بقي غير مقروء
+    block: (uid, other_tag, yes) => run('block', { uid, other_tag, yes }),
     remove: (uid) => run('remove', { uid }),
   };
 }
