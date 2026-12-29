@@ -105,7 +105,7 @@ const parts = {
   },
   async 'الدوري كاملاً حتى الأوسمة'() {
     const p = await device(390, 844);
-    await p.goto(base + '/play/'); await act(p, 'league');
+    await p.goto(base + '/play/'); await act(p, 'league'); await act(p, 'league-local');
     await p.locator('#b0').selectOption('3'); await act(p, 'start-league');
     for (let i = 0; i < 20 && !(await p.locator('.champ').count()); i++) { await act(p, 'sim-league'); if (i === 4) await shot(p, 'league'); }
     assert.equal(await p.locator('.fixtures li.done').count() >= 13, true);
@@ -130,6 +130,9 @@ const parts = {
     assert.equal(await a.evaluate(() => JSON.parse(localStorage.xoyz_profile).matches), 1);
     await act(b, 'menu'); await act(b, 'leave'); await b.locator('[data-a=yes]').click(); await b.locator('.home').waitFor();
     await a.locator('.card .name', { hasText: 'روبوت' }).waitFor();
+    // مغادرة ثم إنشاء غرفة فوراً: الاتصال القديم لا يُسقط الجديد
+    await act(b, 'league'); await act(b, 'league-room'); await b.locator('.code').waitFor(); await b.waitForTimeout(700); assert.equal(await b.locator('.code').count(), 1);
+    await b.locator('[data-a=r-theme][data-v=people]').click(); await b.locator('[data-a=em-all]').waitFor(); await shot(b, 'lobby-people');
   },
   async 'الحسابات: Google ثم تصنيف وصدارة وأصدقاء ودعوة'() {
     const a = await device(390, 844), b = await device(390, 844);
@@ -183,7 +186,7 @@ const parts = {
     writeFileSync(video, Buffer.concat([Buffer.from(`YUV4MPEG2 W${S} H${S} F10:1 Ip A1:1 C420jpeg\n`), ...Array(10).fill(frame)]));
     await b.goto(base + '/play/'); await act(b, 'online'); await b.fill('#oname', 'سارة'); await act(b, 'scan'); await b.locator('.code').waitFor();
     await c.goto(base + '/play/'); await act(c, 'online'); await c.fill('#oname', 'كارو'); await c.locator('#rooms li').first().waitFor(); await shot(c, 'public'); await c.locator(`[data-a=join-room][data-v="${code}"]`).click();
-    await c.locator('.code').waitFor(); await c.locator('[data-a=r-em][data-v=jp]').click();
+    await c.locator('.code').waitFor(); await act(c, 'em-all'); await shot(c, 'all-flags'); await c.locator('[data-a=all-r-em][data-v=jp]').click();
     await a.locator('.seat > img[src*="/jp."]').waitFor(); assert.ok(await a.locator('[data-a=r-em][data-v=jp]').isDisabled()); await shot(a, 'lobby-flags');
     await act(a, 'start-room'); await a.locator('.cell').nth(12).click(); await b.locator('.cell[data-s=X] img[src*="kurdistan"]').waitFor();
     await c.locator('.card img[src*="/jp."]').waitFor();
@@ -191,7 +194,7 @@ const parts = {
   async 'دوري الثلاثة بالأندية، والمظهر الداكن يُحفظ'() {
     const p = await device(390, 844);
     await p.goto(base + '/play/'); await act(p, 'settings'); await p.locator('[data-a=look][data-v=dark]').click(); await act(p, 'close');
-    await act(p, 'league'); await p.locator('[data-a=mode][data-v=league3]').click(); await p.locator('[data-a=theme][data-v=clubs]').click();
+    await act(p, 'league'); await act(p, 'league-local'); await p.locator('[data-a=mode][data-v=league3]').click(); await p.locator('[data-a=theme][data-v=clubs]').click();
     await p.locator('[data-a=em][data-v="0:liv"]').click(); await shot(p, 'setup-league3');
     await act(p, 'start-league'); assert.equal(await p.locator('.fixtures li').count(), 6); await act(p, 'play-league');
     for (let k = 0; k < 400 && !(await p.locator('.podium').count()); k++) { await p.evaluate(() => document.querySelector('.board.ready .cell[data-s=""]')?.click()); await p.waitForTimeout(60); }
@@ -201,9 +204,9 @@ const parts = {
   },
   async 'الدوري أونلاين: لاعبان وروبوتان حتى التتويج'() {
     const a = await device(390, 844), b = await device(390, 844);
-    await a.goto(base + '/play/'); await act(a, 'online'); await a.fill('#oname', 'علي'); await act(a, 'create'); for (const m of ['league3', 'league']) await a.locator(`[data-a=rmode][data-v=${m}]`).click(); await a.locator('.seat').nth(3).waitFor();
+    await a.goto(base + '/play/'); await act(a, 'league'); await a.fill('#oname', 'علي'); await shot(a, 'league-choice'); await a.locator('[data-a=league-room][data-v=league]').click(); await a.locator('.seat').nth(3).waitFor();
     const code = (await a.locator('.code b').textContent()).trim();
-    await b.goto(`${base}/play/?room=${code}`); await b.fill('#oname', 'سارة'); await b.locator('.joinbox .btn').click(); await a.getByText('سارة').waitFor();
+    await b.goto(`${base}/play/?room=${code}`); await b.fill('#oname', 'سارة'); await shot(b, 'invited'); await b.locator('.joinbox .btn').click(); await a.getByText('سارة').waitFor();
     for (const i of [2, 3]) { await a.locator('#r' + i).selectOption('1'); await a.locator(`#r${i} option[value="1"][selected]`).waitFor({ state: 'attached' }); }
     await act(a, 'start-room'); await a.locator('.board').waitFor();
     let seen = false;

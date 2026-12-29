@@ -7,7 +7,7 @@ const SHAPES = {
   Z: '<path d="M25 25H75L25 75H75"/>',
 };
 export const glyph = (s, cls = '') => `<svg class="glyph s${s} ${cls}" viewBox="0 0 100 100" aria-hidden="true">${SHAPES[s]}</svg>`;
-const ROUND = new Set(THEMES.nations.list.map((e) => e[0]));
+const ROUND = new Set([...THEMES.nations.list, ...THEMES.people.list].map((e) => e[0]));
 // قطعة اللاعب: حرفه، أو شعار ناديه، أو علمه.
 export const piece = (em, sym) => (!em || SHAPES[em] ? glyph(em && SHAPES[em] ? em : sym) : `<img class="glyph em${ROUND.has(em) ? ' round' : ''}" src="emblems/${em}.svg" alt="" draggable="false">`);
 

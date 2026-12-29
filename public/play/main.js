@@ -59,7 +59,7 @@ function stopView() {
   clearInterval(countdown); clearTimeout(resultTimer); resultTimer = null;
 }
 // شريط أفقي من الرموز. mine: المختار، taken: رموز الآخرين.
-const strip = (theme, mine, taken, act, v = '') => `<div class="strip">${THEMES[theme].list.map(([id, name]) => `<button class="em-b${id === mine ? ' on' : ''}" data-a="${act}" data-v="${v}${id}" aria-label="${name}" aria-pressed="${id === mine}"${id !== mine && taken.includes(id) ? ' disabled' : ''}>${piece(id)}<small>${name}</small></button>`).join('')}</div>`;
+const strip = (theme, mine, taken, act, v = '') => `<div class="strip">${act === 'bot-set' || act.startsWith('all-') ? '' : `<button class="em-b all" data-a="em-all" data-v="${act}|${v}"><span>${THEMES[theme].list.length}</span><small>عرض الكل</small></button>`}${THEMES[theme].list.map(([id, name]) => `<button class="em-b${id === mine ? ' on' : ''}" data-a="${act}" data-v="${v}${id}" aria-label="${name}" aria-pressed="${id === mine}"${id !== mine && taken.includes(id) ? ' disabled' : ''}>${piece(id)}<small>${name}</small></button>`).join('')}</div>`;
 const seg = (label, items) => `<div class="seg" role="group" aria-label="${label}">${items.map(([act, v, text, on]) => `<button class="${on ? 'on' : ''}" data-a="${act}" data-v="${v}" aria-pressed="${on}">${text}</button>`).join('')}</div>`;
 const themePicker = (cur, act) => seg('شكل القطع', Object.entries(THEMES).map(([id, t]) => [act, id, t.name, id === cur]));
 function show(name, html) {
@@ -326,23 +326,29 @@ function leagueMatch() {
 function connect() {
   if (net && !net.done) return;
   status = 'connecting';
-  net = new Net(store.profile().name || 'لاعب', onNet);
+  // رسائل اتصال أُغلق للتو لا تخص الاتصال الجديد.
+  let mine = null;
+  mine = new Net(store.profile().name || 'لاعب', (m) => { if (mine && mine === net) onNet(m); });
+  net = mine;
   remote = new Remote(net);
 }
 function leaveOnline() {
   net?.send({ t: 'leave' }); queued = null;
   if (me) remote.msg = null; // يبقى متصلاً لتصله دعوات أصدقائه
   else { setTimeout((n) => n?.close(), 150, net); net = null; remote = null; status = 'idle'; }
-  history.replaceState(null, '', location.pathname); }
+  clearLink(); }
 
 function onlineScreen() {
   if (!onlineOk) return show('online', head('اللعب أونلاين') + '<div class="page"><div class="empty"><h2>هذه نسخة تجريبية بلا خادم</h2><p>اللعب أونلاين يعمل في موقع اللعبة بعد نشره. اللعب على الجهاز ودوري البطولة متاحان هنا بالكامل.</p><button class="btn main" data-a="local">العب على هذا الجهاز</button></div></div>');
+  if (pendingCode) { // وصل من رابط دعوة ولم يكتب اسمه بعد
+    return show('invited', head('دعوة للعب') + `<div class="page"><form class="joinbox" data-f="join" novalidate><h2>دُعيت إلى الغرفة <span dir="ltr">${pendingCode}</span></h2><label class="field">اسمك<input id="oname" maxlength="14" value="${esc(store.profile().name)}" placeholder="اكتب اسمك" autocomplete="nickname"></label><input id="code" type="hidden" value="${pendingCode}"><button class="btn main">ادخل الغرفة</button></form><button class="btn quiet" data-a="no-invite">ليس الآن</button></div>`);
+  }
   const p = store.profile(), typed = document.getElementById('code')?.value, scan = !!navigator.mediaDevices?.getUserMedia;
   show('online', head('اللعب أونلاين') + `<div class="page">
   <label class="field">اسمك<input id="oname" maxlength="14" value="${esc(p.name)}" placeholder="اكتب اسمك" autocomplete="nickname"></label>
   <button class="btn main big" data-a="create">أنشئ غرفة لأصدقائك</button>
   <p class="hint">تختار الوضع واللوحة وشكل القطع داخل الغرفة.</p>
-  <form class="joinbox" data-f="join" novalidate><label class="field" for="code">انضم برمز الغرفة</label><div class="row"><input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="00000" dir="ltr" autocomplete="off" value="${pendingCode ?? typed ?? ''}"><button class="btn">انضم</button>${scan ? `<button type="button" class="ib" data-a="scan" aria-label="امسح رمز QR">${icon('scan')}</button>` : ''}</div></form>
+  <form class="joinbox" data-f="join" novalidate><label class="field" for="code">انضم برمز الغرفة</label><div class="row"><input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="00000" dir="ltr" autocomplete="off" value="${typed ?? ''}"><button class="btn">انضم</button>${scan ? `<button type="button" class="ib" data-a="scan" aria-label="امسح رمز QR">${icon('scan')}</button>` : ''}</div></form>
   <section class="pub"><div class="row"><h2>غرف عامة</h2><button class="chip" data-a="quick-menu">خصم عشوائي</button></div><div id="rooms"></div></section>
   ${account.enabled() ? `<section class="ranked"><div><h2>التصنيف العالمي</h2><p>واحد ضد واحد، 3 جولات. الفوز 4 Payag والتعادل 1.</p></div><button class="btn" data-a="ranked">ابحث عن خصم</button></section>` : ''}</div>`);
   drawRooms();
@@ -398,6 +404,8 @@ function saveOnlineName() {
   store.saveProfile({ name: v });
   return true;
 }
+const createRoom = (mode) => go({ t: 'create', mode, theme: store.prefs().theme });
+const clearLink = () => history.replaceState(null, '', location.pathname);
 function go(msg) {
   connect();
   net.name = store.profile().name;
@@ -431,8 +439,9 @@ function onNet(m) {
     if (status === 'replaced') { net = null; remote = null; toast('فُتحت اللعبة في نافذة أخرى'); home(); }
     return;
   }
+  if (m.t === 'error' && ['noroom', 'full'].includes(m.code) && !remote?.msg) { pendingCode = null; clearLink(); if (screen === 'invited') onlineScreen(); }
   if (m.t === 'error') return toast({ noroom: 'لا توجد غرفة بهذا الرمز', full: 'الغرفة ممتلئة', busy: 'الخادم مزدحم، حاول لاحقاً', taken: 'اختاره لاعب آخر', empty: 'أكمل المقاعد بأصدقاء أو روبوتات أولاً', crowded: 'عدد اللاعبين أكبر من هذا الوضع', slow: 'محاولات كثيرة، انتظر دقيقة', login: 'سجّل الدخول أولاً', nodb: 'الحسابات غير مفعّلة على هذا الخادم', notag: 'لا يوجد لاعب بهذا المعرّف', dbfail: 'تعذر الوصول إلى الحسابات، حاول بعد قليل', notsaved: 'لم تُحفظ نتيجة التصنيف بسبب عطل في الخادم' }[m.code] ?? 'حدث خطأ');
-  if (m.t === 'left') { if (remote) remote.msg = null; if (m.kicked) toast('أخرجك المضيف من الغرفة'); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
+  if (m.t === 'left') { if (remote) remote.msg = null; clearLink(); if (m.kicked) toast('أخرجك المضيف من الغرفة'); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
   if (m.t === 'chat') { if (!muted.has(m.from) && remote?.msg) { bubble(m); sfx('chat'); } return; }
   if (m.t === 'room') onRoom(m);
 }
@@ -487,10 +496,10 @@ function drawRematch() {
 
 function lobby() {
   const m = remote.msg, host = m.you >= 0 && m.host === m.you, teams = !!MODES[m.mode]?.teams, mine = m.seats[m.you], ems = m.seats.map((s) => s.em);
-  show('lobby', head(m.public ? 'خصم عشوائي' : 'غرفة اللعب', 'leave') + `<div class="page">
+  show('lobby', head(m.public ? 'خصم عشوائي' : isLeague(m.mode) ? 'غرفة الدوري' : 'غرفة اللعب', 'leave') + `<div class="page">
   ${m.public ? '<p class="hint" id="auto">نبحث عن لاعبين. تبدأ المباراة تلقائياً عند اكتمال العدد.</p>'
     : `<section class="code"><div class="qr" role="img" aria-label="رمز QR للانضمام">${qr(invite())}</div><div><small>رمز الغرفة</small><b dir="ltr">${m.code}</b><small>امسحه بالكاميرا أو أرسل الرابط</small></div>
-      <div class="sh"><button class="btn main" data-a="share">${icon('share')} أرسل الدعوة</button><a class="btn" href="https://wa.me/?text=${encodeURIComponent(`العب معي X·O·Y·Z! رمز الغرفة ${m.code}\n${invite()}`)}" target="_blank" rel="noopener">${icon('whatsapp')} واتساب</a><button class="btn" data-a="copy" aria-label="انسخ الرابط">${icon('copy')}</button></div>
+      <div class="sh"><button class="btn main" data-a="share">${icon('share')} أرسل الدعوة</button><a class="btn" href="https://wa.me/?text=${encodeURIComponent(`${inviteText()}\n${invite()}`)}" target="_blank" rel="noopener">${icon('whatsapp')} واتساب</a><button class="btn" data-a="copy" aria-label="انسخ الرابط">${icon('copy')}</button></div>
       ${me ? '<button class="btn sh" data-a="invite-list">ادعُ صديقاً متصلاً</button>' : ''}</section>`}
   <h2>اللاعبون</h2>
   <div class="seats">${m.seats.map((s, i) => `<div class="seat s${SYMBOLS[i]}${s.id || s.bot ? '' : ' free'}">${host && s.bot && m.theme !== 'classic' ? `<button class="pick" data-a="bot-em" data-v="${i}" aria-label="غيّر رمز ${esc(s.name)}">${piece(s.em, SYMBOLS[i])}</button>` : piece(s.em, SYMBOLS[i])}
@@ -500,13 +509,14 @@ function lobby() {
     ${host && s.id && i !== m.you ? `<button class="chip" data-a="kick" data-v="${i}">إخراج</button>` : ''}
     ${i === m.you && m.theme !== 'classic' ? strip(m.theme, mine.em, ems, 'r-em') : ''}</div>`).join('')}</div>
   ${m.watching ? `<p class="hint">يشاهد الآن: ${m.watching}</p>` : ''}
-  ${host && !m.public ? `<button class="btn main big" data-a="start-room">ابدأ المباراة</button>
+  ${host && !m.public ? `<button class="btn main big" data-a="start-room">${isLeague(m.mode) ? 'ابدأ الدوري' : 'ابدأ المباراة'}</button>
     <h2>الوضع</h2>${modePicker(m.mode, 'rmode', 'also')}
     <h2>شكل القطع</h2>${themePicker(m.theme, 'r-theme')}
     <h2>من يرى الغرفة؟</h2>${seg('من يرى الغرفة', [['open', '', 'أصدقائي بالرمز', !m.open], ['open', '1', 'عامة للجميع', m.open]])}`
     : `<p class="hint">${modeName(m.mode)}. ${modeInfo(m.mode)}${m.public ? '' : ' المضيف يبدأ المباراة.'}</p>`}</div>`);
   if (m.startIn !== null) every(() => { const e = document.getElementById('auto'); if (e) e.textContent = `اكتمل اللاعبون، نبدأ بعد ${Math.ceil(remote.startIn() / 1000)}`; });
 }
+const inviteText = () => `${isLeague(remote.msg.mode) ? 'انضم إلى دوري X·O·Y·Z معي!' : 'العب معي X·O·Y·Z!'} رمز الغرفة ${remote.msg.code}`;
 const invite = () => `${base()}${location.pathname}?room=${remote.msg.code}`;
 let qrMade = {};
 function qr(text) {
@@ -575,7 +585,16 @@ const setSoundPref = (v) => { store.savePrefs({ sound: v }); setSound(v); };
 const A = {
   home, ranks: openRanks, close: closeDialog,
   yes: () => { const r = answer; answer = null; closeDialog(); r?.(true); },
-  local: () => openSetup('local'), league: leagueScreen, 'league-table': leagueScreen,
+  local: () => openSetup('local'), 'league-table': leagueScreen, 'league-local': () => { closeDialog(); leagueScreen(); },
+  league: () => {
+    if (!onlineOk) return leagueScreen();
+    const saved = !!store.league.load(), n = store.profile().name;
+    dialog(`<h2>دوري البطولة</h2><p>كل لاعب يواجه كل لاعب مرتين، ثم نهائي بين الأول والثاني.</p>
+      <h3>أونلاين برابط ترسله لأصدقائك</h3>${n ? '' : '<label class="field">اسمك<input id="oname" maxlength="14" placeholder="اكتب اسمك" autocomplete="nickname"></label>'}
+      <div class="row"><button class="btn main" data-a="league-room" data-v="league3">3 لاعبين</button><button class="btn main" data-a="league-room" data-v="league">4 لاعبين</button></div>
+      <h3>على هذا الجهاز، بلا إنترنت</h3><button class="btn" data-a="league-local">${saved ? 'متابعة الدوري المحفوظ' : 'دوري جديد'}</button><button class="btn quiet" data-a="close">إلغاء</button>`);
+  },
+  'league-room': (v) => { if (document.getElementById('oname') && !saveOnlineName()) return; closeDialog(); createRoom(v); },
   online: onlineScreen,
   rules: () => dialog(RULES), profile: profileDialog,
   'save-profile': () => {
@@ -598,6 +617,14 @@ const A = {
   unranked: () => { net?.send({ t: 'unranked' }); queued = null; onlineScreen(); },
   mode: (v) => { readSetup(); setup.mode = v; if (setup.me >= seatCount(v)) setup.me = null; drawSetup(); },
   theme: (v) => { readSetup(); setup.theme = v; dressSetup(); drawSetup(); },
+  'em-all': (v) => { // كل الرموز في نافذة واحدة بدل التمرير
+    const [act, key] = v.split('|');
+    let theme, mine, all, title = 'اختر رمزك';
+    if (act === 'em') { readSetup(); const i = +key.slice(0, -1); theme = setup.theme; all = setup.seats.slice(0, seatCount(setup.mode)).map((s) => s.em); mine = all[i]; title = `رمز ${esc(setup.seats[i].name)}`; }
+    else { const m = remote.msg; theme = m.theme; all = m.seats.map((s) => s.em); mine = m.seats[m.you].em; }
+    dialog(`<h2>${title}</h2><div class="grid">${strip(theme, mine, all, 'all-' + act, key)}</div><button class="btn" data-a="close">إلغاء</button>`, true);
+  },
+  'all-em': (v) => { closeDialog(); A.em(v); }, 'all-r-em': (v) => { closeDialog(); A['r-em'](v); },
   em: (v) => { readSetup(); const [i, id] = v.split(':'); swapEm(+i, id); drawSetup(); },
   me: (v) => { readSetup(); setup.me = setup.me === +v ? null : +v; const n = store.profile().name; if (setup.me !== null && n && AUTO.test(setup.seats[setup.me].name)) setup.seats[setup.me].name = n; drawSetup(); },
   'start-local': () => { readSetup(); store.game.clear(); play({ cfg: MODES[setup.mode], seats: setup.seats.slice(0, MODES[setup.mode].players).map((s) => ({ ...s })), kind: 'local', me: setup.me }); },
@@ -628,7 +655,8 @@ const A = {
   'new-league': () => { store.league.clear(); openSetup('league'); },
   'end-league': async () => { if (await ask('حذف الدوري؟', 'تُحذف كل نتائجه ولا يُضاف شيء إلى ملفك.', 'احذف')) { store.league.clear(); if (store.game.load()?.kind === 'league') store.game.clear(); home(); } },
 
-  create: () => { if (!saveOnlineName()) return; const { roomMode, theme } = store.prefs(); go({ t: 'create', mode: KINDS.some((k) => k.opts.includes(roomMode)) ? roomMode : '2', theme }); },
+  create: () => { const { roomMode } = store.prefs(); if (saveOnlineName()) createRoom(KINDS.some((k) => k.opts.includes(roomMode)) ? roomMode : '2'); },
+  'no-invite': () => { pendingCode = null; clearLink(); onlineScreen(); },
   'quick-menu': () => saveOnlineName() && dialog(`<h2>خصم عشوائي</h2><p>تبدأ المباراة حين يكتمل العدد.</p><div class="row col">${['2', '3', '4', '4t'].map((m) => `<button class="btn" data-a="quick" data-v="${m}">${KINDS.find((k) => k.opts.includes(m)).name}</button>`).join('')}<button class="btn quiet" data-a="close">إلغاء</button></div>`),
   quick: (v) => { closeDialog(); go({ t: 'quick', mode: v }); },
   'join-room': (v) => saveOnlineName() && go({ t: 'join', code: v }),
@@ -643,7 +671,7 @@ const A = {
   rmode: (v) => { store.savePrefs({ roomMode: v }); net.send({ t: 'mode', mode: v }); }, 'start-room': () => net.send({ t: 'start' }),
   rematch: () => net.send({ t: 'rematch', yes: true }), 'back-in': () => net.send({ t: 'back' }),
   copy: () => copy(invite()),
-  share: async () => { if (!navigator.share) return copy(invite()); try { await navigator.share({ title: 'X·O·Y·Z', text: `العب معي! رمز الغرفة ${remote.msg.code}`, url: invite() }); } catch (e) { if (e.name !== 'AbortError') copy(invite()); } },
+  share: async () => { if (!navigator.share) return copy(invite()); try { await navigator.share({ title: 'X·O·Y·Z', text: inviteText(), url: invite() }); } catch (e) { if (e.name !== 'AbortError') copy(invite()); } },
   'share-game': async () => {
     const url = base() + location.pathname;
     if (!navigator.share) return copy(url);
@@ -662,6 +690,7 @@ const A = {
 };
 
 document.addEventListener('pointerdown', unlock);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) unlock(); });
 document.addEventListener('keydown', unlock);
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-a]');

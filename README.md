@@ -27,7 +27,7 @@ npm start
 | `public/play/shared/ai.js` | المستويات الأربعة |
 | `public/play/shared/league.js` | دوري البطولة والأوسمة |
 | `public/play/shared/themes.js` | أطقم القطع: الحروف والأندية والأعلام |
-| `public/play/emblems/` | صور الأندية والأعلام، ويرسم `tools/emblems.mjs` ما ليس من circle-flags |
+| `public/play/emblems/` | صور الأندية والأعلام، ويرسم `tools/emblems.mjs` ما ليس من circle-flags، ومنه الشخصيات الكرتونية |
 | `public/play/` | اللعبة نفسها، وهي المجلد الذي يُغلَّف لاحقاً كتطبيق |
 | `public/index.html` | صفحة الموقع |
 | `public/play/account.js` | الدخول عبر Supabase |
