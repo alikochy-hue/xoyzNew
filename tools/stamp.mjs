@@ -8,7 +8,7 @@ const DIR = fileURLToPath(new URL('../public/play/', import.meta.url));
 export function build() {
   const files = readdirSync(DIR, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile()).map((e) => (e.parentPath + '/' + e.name).replaceAll('\\', '/').slice(DIR.length).replace(/^\//, ''))
-    .filter((f) => f !== 'sw.js' && !f.endsWith('.txt')).sort();
+    .filter((f) => f !== 'sw.js' && !f.endsWith('.txt') && !f.startsWith('shots/')).sort();
   const hash = createHash('sha256');
   for (const f of files) hash.update(f).update(readFileSync(DIR + f));
   return `// ملف مولّد بـ npm run stamp، لا تعدّله يدوياً.

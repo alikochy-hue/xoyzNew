@@ -13,6 +13,7 @@ test('أيقونات الـ manifest موجودة وبالمقاس المعلن'
     assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, i.sizes);
   }
   assert.ok(existsSync(new URL('icons/apple-touch-icon.png', dir)));
+  for (const f of ['manifest.webmanifest', 'manifest.fa.webmanifest', 'manifest.en.webmanifest']) for (const s of JSON.parse(readFileSync(new URL(f, dir))).screenshots) assert.ok(existsSync(new URL(s.src, dir)), s.src);
 });
 // يشغّل sw.js الحقيقي على ملفات القرص، مع إمكانية إفساد ملف كما يحدث أثناء انتشار نسخة جديدة
 const install = async (stale) => {

@@ -11,14 +11,14 @@ export async function fakeSupabase() {
   await pg.exec('create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users (id uuid primary key, email text unique);');
   const sql = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
   await pg.exec(sql); await pg.exec(sql); // التشغيل مرتين يجب أن يكون آمناً
-  const sessions = new Map(), codes = new Map(), passwords = new Map();
+  const sessions = new Map(), codes = new Map(), passwords = new Map(), emails = new Map();
   const userFor = async (email) => {
     const r = await pg.query('select id from auth.users where email = $1', [email]);
     if (r.rows[0]) return r.rows[0].id;
     const id = randomUUID(); await pg.query('insert into auth.users values ($1, $2)', [id, email]); return id;
   };
   let edge = null; // دالة Supabase الحقيقية، موصولة بهذا البديل
-  const issue = async (email) => { const t = 'jwt-' + randomUUID(); sessions.set(t, await userFor(email)); return { access_token: t, refresh_token: 'r:' + email, expires_in: 3600, token_type: 'bearer' }; };
+  const issue = async (email) => { const t = 'jwt-' + randomUUID(); sessions.set(t, await userFor(email)); emails.set(t, email); return { access_token: t, refresh_token: 'r:' + email, expires_in: 3600, token_type: 'bearer', user: { email } }; };
   let nextGoogle = 'google@test';
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x'), cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
@@ -37,6 +37,7 @@ export async function fakeSupabase() {
         const text = await r.text(); return end(r.status, text ? JSON.parse(text) : undefined);
       }
       if (![SECRET, PUBLIC].includes(key)) return end(401, { message: 'no key' });
+      if (u.pathname === '/auth/v1/user' && req.method === 'PUT') { if (!sessions.has(jwt)) return end(403, {}); if (passwords.get(emails.get(jwt)) === body.password) return end(422, { error_code: 'same_password' }); passwords.set(emails.get(jwt), body.password); return end(200, {}); }
       if (u.pathname === '/auth/v1/user') return sessions.has(jwt) ? end(200, { id: sessions.get(jwt) }) : end(403, {});
       if (u.pathname === '/auth/v1/settings') return end(200, { external: { google: true } });
       if (u.pathname === '/auth/v1/logout') { sessions.delete(jwt); return end(204); }
@@ -52,6 +53,7 @@ export async function fakeSupabase() {
         if (passwords.has(body.email)) return end(422, { error_code: 'email_exists' });
         passwords.set(body.email, body.password); return end(200, { id: await userFor(body.email) });
       }
+      if (u.pathname.startsWith('/auth/v1/admin/users/') && req.method === 'PUT') { const r = await pg.query('select email from auth.users where id = $1', [u.pathname.split('/').pop()]); passwords.set(r.rows[0].email, body.password); return end(200, {}); }
       if (u.pathname.startsWith('/auth/v1/admin/users/')) { await pg.query('delete from auth.users where id = $1', [u.pathname.split('/').pop()]); return end(200, {}); }
       const fn = u.pathname.match(/^\/rest\/v1\/rpc\/(xoyz_[a-z_]+)$/)?.[1];
       if (fn) {

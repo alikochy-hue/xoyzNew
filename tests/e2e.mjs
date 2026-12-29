@@ -173,7 +173,7 @@ const parts = {
     const open = async (p) => { await p.goto(base + '/play/'); await p.locator('[data-a=friends]').click(); await p.locator('#lname').waitFor(); };
     await open(a); await act(a, 'peek'); await a.fill('#lname', 'هێڤی'); await a.fill('#lpass', 'gul-1234'); await shot(a, 'signup');
     await fill(a, 'هێڤی', '123'); await a.getByText('خانات على الأقل').waitFor();
-    await fill(a, 'هێڤی', 'gul-1234'); await a.getByText('أهلاً هێڤی').waitFor(); await a.locator('#ftag').waitFor(); // عاد إلى ما طلبه
+    await fill(a, 'هێڤی', 'gul-1234'); await a.getByText('حسابك جاهز').waitFor(); const code = await a.locator('#rcode').textContent(); assert.match(code, /^([A-Z2-9]{4}-){2}[A-Z2-9]{4}$/); await shot(a, 'recovery-code'); await act(a, 'close'); await a.locator('#ftag').waitFor(); // عاد إلى ما طلبه
     await open(b); await fill(b, 'هێڤی', 'another1'); await b.getByText('محجوز').waitFor();
     await b.locator('[data-a=login-tab][data-v=old]').click(); assert.equal(await b.inputValue('#lname'), 'هێڤی'); await shot(b, 'login-old');
     errors.expect = /400/; await fill(b, 'هێڤی', 'wrong-pass'); await b.getByText('غير صحيحة').waitFor();
@@ -181,6 +181,12 @@ const parts = {
     const tag = (p) => p.locator('.me small').first().textContent();
     await act(a, 'home'); await act(b, 'home'); assert.equal(await tag(a), await tag(b));
     await act(b, 'profile'); await act(b, 'signout'); await act(b, 'profile'); await act(b, 'login'); assert.equal(await b.locator('[data-f=login]').getAttribute('data-new'), '');
+    // نسي كلمة السر: الاسم والرمز يعيدانه، ويأخذ رمزاً جديداً
+    await act(b, 'forgot'); assert.equal(await b.inputValue('#lname'), 'هێڤی'); await b.fill('#lcode', 'AAAA-AAAA-AAAA'); await b.fill('#lpass', 'gul-5678'); await b.locator('[data-f=recover] .btn.main').click(); await b.getByText('رمز الاسترجاع غير صحيح').waitFor(); await shot(b, 'forgot');
+    await b.fill('#lcode', code); await b.locator('[data-f=recover] .btn.main').click(); await b.getByText('عاد إليك حسابك').waitFor(); assert.notEqual(await b.locator('#rcode').textContent(), code); await act(b, 'close');
+    // تغيير كلمة السر من الملف الشخصي
+    await act(b, 'home'); await act(b, 'profile'); await b.locator('[data-a=password]').scrollIntoViewIfNeeded(); await shot(b, 'security'); await act(b, 'password'); await b.fill('#lpass', 'gul-9999'); await b.locator('[data-f=password] .btn.main').click(); await b.getByText('تغيرت كلمة السر').waitFor();
+    await act(b, 'signout'); await act(b, 'profile'); await act(b, 'login'); await fill(b, 'هێڤی', 'gul-9999'); await b.locator('[data-a=password]').waitFor();
   },
   async 'الأعلام: غرفة عامة، ومسح QR بالكاميرا، ورموز لا تتكرر'() {
     const a = await device(390, 844), b = await device(390, 844), c = await device(390, 844);
@@ -238,6 +244,15 @@ const parts = {
     // تعليمات التثبيت حسب الهاتف
     const ios = await device(390, 844, { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' }); await ios.goto(base + '/play/'); await act(ios, 'install'); assert.equal(await ios.locator('.steps').count(), 1); assert.equal(await ios.locator('.steps li').count(), 4); await shot(ios, 'install-ios');
   },
+  async 'زر الرجوع في الهاتف: يغلق النافذة ثم القائمة ثم الشاشة'() {
+    const p = await device(390, 844), scr = () => p.evaluate(() => document.body.dataset.screen), back = async () => { await p.evaluate(() => history.back()); await p.waitForTimeout(150); };
+    await p.goto(base + '/play/'); await act(p, 'settings'); await back(); assert.deepEqual([await p.locator('dialog[open]').count(), await scr()], [0, 'home']); await act(p, 'local'); await p.locator('[data-a=theme][data-v=clubs]').click(); await act(p, 'em-all'); assert.ok(await p.locator('dialog[open]').count()); await back(); assert.equal(await p.locator('dialog[open]').count(), 0); assert.equal(await scr(), 'setup');
+    await back(); assert.equal(await scr(), 'home');
+    await act(p, 'local'); await act(p, 'start-local'); await p.locator('.cell').nth(12).click(); await back(); assert.equal(await scr(), 'game'); await p.locator('dialog[open] [data-a=m-round]').waitFor(); // المباراة لا تضيع
+    await back(); assert.equal(await p.locator('dialog[open]').count(), 0); assert.equal(await p.locator('.cell').nth(12).getAttribute('data-s'), 'X');
+    await act(p, 'menu'); await act(p, 'm-home'); await act(p, 'yes'); assert.equal(await scr(), 'home');
+    await act(p, 'online'); await p.fill('#oname', 'علي'); await act(p, 'create'); await p.locator('.code b').waitFor(); assert.match(p.url(), /room=\d{5}/); await back(); await p.locator('.home, dialog[open]').first().waitFor();
+  },
   async 'اللغات: كل لاعب بلغته في الغرفة نفسها، والأرقام تنتقل إلى الحساب'() {
     const a = await device(390, 844, { locale: 'en-US' }), b = await device(390, 844, { locale: 'fa-IR' });
     for (const p of [a, b]) await p.addInitScript(() => { const wait = setTimeout; window.setTimeout = (f, ms, ...x) => wait(f, ms > 700 ? ms : ms / 10, ...x); }); // روبوت أسرع
@@ -254,7 +269,7 @@ const parts = {
       await shot(p, n + '-result'); await clean(p); await act(p, 'home');
     }
     // ما لعبه بلا حساب ينتقل إلى الحساب الجديد، ثم يظهر على جهاز آخر
-    await act(a, 'friends'); await a.fill('#lname', 'Sam 1'); await a.fill('#lpass', 'pass-123'); await shot(a, 'en-login'); await clean(a); await a.locator('[data-f=login] .btn.main').click(); await a.locator('#ftag').waitFor(); await clean(a);
+    await act(a, 'friends'); await a.fill('#lname', 'Sam 1'); await a.fill('#lpass', 'pass-123'); await shot(a, 'en-login'); await clean(a); await a.locator('[data-f=login] .btn.main').click(); await a.locator('.acct').waitFor(); await clean(a); await act(a, 'close'); await a.locator('#ftag').waitFor(); await clean(a);
     await act(a, 'home'); await act(a, 'profile'); await a.locator('.plays summary').first().click(); await shot(a, 'en-profile'); await clean(a);
     await act(b, 'online'); await b.fill('#oname', 'مهسا'); await shot(b, 'fa-online'); await clean(b); await act(b, 'create'); await b.locator('.code b').waitFor(); await b.locator('[data-a=rmode][data-v="3"]').click(); await b.locator('#r2').selectOption('1'); await shot(b, 'fa-lobby'); await clean(b);
     const code = (await b.locator('.code b').textContent()).trim();

@@ -24,6 +24,8 @@ export function connectDb({ url: raw, publicKey, secret, sign, fetch = globalThi
       return (await res.json())?.id ?? null;
     },
     signup: (email, password) => run('signup', { email, password }), // 'ok' أو 'taken' أو 'weak'
+    setRecovery: (uid, code_hash) => run('set_recovery', { uid, code_hash }), // false لمن دخل بـ Google
+    recover: (email, hash, password) => run('recover', { email, hash, password }), // 'ok' أو 'bad' أو 'weak' أو 'slow'
     login: (uid, wanted) => run('login', { uid, wanted }),
     me: (uid) => run('me', { uid }),
     rename: (uid, new_name) => run('rename', { uid, new_name }),

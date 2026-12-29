@@ -9,7 +9,12 @@ export const canonical = (name) => String(name ?? '').normalize('NFKC').toLowerC
   .replace(/\s+/g, ' ').trim();
 
 export const goodName = (name) => /^[\p{L}\p{N} ._-]{2,14}$/u.test(canonical(name));
-export async function loginEmail(name) {
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(name))));
-  return `u-${[...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('')}@players.xoyz.invalid`;
-}
+const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const loginEmail = async (name) => `u-${(await sha(canonical(name))).slice(0, 32)}@players.xoyz.invalid`;
+
+// رمز الاسترجاع: 12 خانة بلا حروف متشابهة، مثل K7PQ-M2XD-9RTA
+const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const newRecovery = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b, i) => (i && i % 4 === 0 ? '-' : '') + ABC[b % 32]).join('');
+const bareCode = (code) => String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const goodRecovery = (code) => bareCode(code).length === 12;
+export const recoveryHash = (code) => sha('xoyz:' + bareCode(code));

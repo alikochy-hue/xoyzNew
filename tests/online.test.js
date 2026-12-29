@@ -50,6 +50,25 @@ test('إنشاء الحسابات محدود: 10 في الساعة من شبكة
   assert.equal(await tryOne(11, 'A'), 'slow'); assert.equal(await tryOne(12, 'B'), 'ok');
   clock.advance(3_600_001); assert.equal(await tryOne(13, 'A'), 'ok');
 });
+test('رمز الاسترجاع: كلمة سر جديدة بالرمز الصحيح وحده، وخمس محاولات خاطئة توقفه ساعة', async () => {
+  const w = world(), enter = async (name, password) => (await fetch(sb.url + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: PUBLIC }, body: JSON.stringify({ email: await loginEmail(name), password }) }));
+  const a = await w.user('نسيان'), name = 'نسيان 1';
+  await a.do('signup', { name, pass: 'old-pass' }); await a.do('recovery'); assert.equal(a.of('error').code, 'login'); // قبل الدخول
+  await a.do('auth', { jwt: (await (await enter(name, 'old-pass')).json()).access_token }); assert.equal(a.of('me').me.recovery, false);
+  await a.do('recovery'); const { code } = a.of('recovery'); assert.match(code, /^([A-Z2-9]{4}-){2}[A-Z2-9]{4}$/); assert.equal(a.of('me').me.recovery, true);
+  const kept = (await sb.pg.query('select hash from xoyz_recovery')).rows.map((r) => r.hash); assert.ok(kept.every((h) => !h.includes(code)));
+  const b = await w.user('غريب'), tryIt = async (m) => { await b.do('recover', { name, code, pass: 'new-pass', ...m }); return b.of('recover').code; };
+  assert.equal(await tryIt({ code: 'AAAA-AAAA-AAAA' }), 'bad'); assert.equal(await tryIt({ name: 'شخص آخر' }), 'bad'); assert.equal(await tryIt({ code: '123' }), 'bad'); assert.equal(await tryIt({ pass: '1' }), 'bad');
+  assert.equal((await enter(name, 'old-pass')).status, 200);
+  assert.equal(await tryIt({ code: code.toLowerCase().replaceAll('-', ' ') }), 'ok'); // بلا شرطات وبحروف صغيرة
+  assert.equal((await enter(name, 'old-pass')).status, 400); assert.equal((await enter(name, 'new-pass')).status, 200);
+  await a.do('recovery'); const next = a.of('recovery').code; assert.equal(await tryIt({}), 'bad'); // الرمز الجديد أبطل القديم
+  for (let i = 0; i < 4; i++) assert.equal(await tryIt({ code: 'BBBB-BBBB-BBBB' }), 'bad');
+  assert.equal(await tryIt({ code: next }), 'slow');
+  await sb.pg.query("update xoyz_recovery set tried_at = now() - interval '61 minutes'"); assert.equal(await tryIt({ code: next, pass: 'third-pass' }), 'ok');
+  // حساب Google ليست له كلمة سر
+  const g = await w.user('جوجل'); await g.do('auth', { jwt: (await sb.issue('someone@gmail.test')).access_token }); await g.do('recovery'); assert.equal(g.of('error').code, 'bad'); assert.equal(g.of('recovery'), undefined);
+});
 test('دالة Supabase تقبل توقيع الخادم وحده', async () => {
   const pair = () => crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   let served = await pair(), good = served; const other = await pair();

@@ -6,7 +6,7 @@ import * as League from '../public/play/shared/league.js';
 import { QUICK } from '../public/play/shared/chat.js';
 import { dress, isTheme, inTheme } from '../public/play/shared/themes.js';
 import { tally, clean, sum } from '../public/play/shared/stats.js';
-import { goodName, loginEmail, MIN_PASS, MAX_PASS } from '../public/play/shared/login.js';
+import { goodName, loginEmail, newRecovery, goodRecovery, recoveryHash, MIN_PASS, MAX_PASS } from '../public/play/shared/login.js';
 
 export const T = {
   lobbyGrace: 45_000,   // مهلة عودة المنقطع في غرفة الانتظار
@@ -26,6 +26,7 @@ const isLeague = (mode) => mode.startsWith('league');
 
 export const cleanName = (v) =>
   String(v ?? '').replace(/[\p{Cc}\p{Cf}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 14) || 'لاعب';
+const goodPass = (s) => typeof s === 'string' && s.length >= MIN_PASS && s.length <= MAX_PASS;
 const newId = (n = 9) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, '-').replace(/\//g, '_');
 const newCode = () => String(10000 + crypto.getRandomValues(new Uint32Array(1))[0] % 90000);
 const emptySeat = () => ({ p: null, bot: 0, away: false, name: '', em: null });
@@ -37,6 +38,7 @@ export class Lobby {
     this.players = new Map(); // token -> player
     this.queue = [];          // طابور التصنيف: { p, since }
     this.signups = [];        // الحسابات المنشأة في الساعة الأخيرة: { ip, at }
+    this.recovers = [];       // محاولات استرجاع كلمة السر في الساعة الأخيرة: { ip, at }
   }
 
   connect(token, name, send) {
@@ -103,7 +105,7 @@ export class Lobby {
       });
       case 'signup': return this.ask(p, async (db) => {
         const reply = (code) => p.send?.({ t: 'signup', code });
-        if (!goodName(m.name) || typeof m.pass !== 'string' || m.pass.length < MIN_PASS || m.pass.length > MAX_PASS) return reply('bad');
+        if (!goodName(m.name) || !goodPass(m.pass)) return reply('bad');
         const now = this.clock.now(); // حد لإنشاء الحسابات من شبكة واحدة ومن الجميع
         this.signups = this.signups.filter((x) => now - x.at < 3_600_000);
         if (this.signups.length >= 200 || this.signups.filter((x) => x.ip === p.ip).length >= 10) return reply('slow');
@@ -113,6 +115,23 @@ export class Lobby {
         try { code = await db.signup(await loginEmail(m.name), m.pass); }
         finally { if (code !== 'ok') this.signups = this.signups.filter((x) => x !== mark); }
         reply(code);
+      });
+      case 'recovery': return this.ask(p, async (db) => { // رمز استرجاع جديد، ويبطل ما قبله
+        if (!p.user) return fail('login');
+        const code = newRecovery();
+        if (!await db.setRecovery(p.user.id, await recoveryHash(code))) return fail('bad');
+        p.user = { ...p.user, recovery: true };
+        p.send?.({ t: 'me', me: p.user });
+        p.send?.({ t: 'recovery', code });
+      });
+      case 'recover': return this.ask(p, async (db) => {
+        const reply = (code) => p.send?.({ t: 'recover', code });
+        if (!goodName(m.name) || !goodPass(m.pass) || !goodRecovery(m.code)) return reply('bad');
+        const now = this.clock.now();
+        this.recovers = this.recovers.filter((x) => now - x.at < 3_600_000);
+        if (this.recovers.length >= 300 || this.recovers.filter((x) => x.ip === p.ip).length >= 15) return reply('slow');
+        this.recovers.push({ ip: p.ip, at: now });
+        reply(await db.recover(await loginEmail(m.name), await recoveryHash(m.code), m.pass));
       });
       case 'signout': this.unqueue(p); p.user = null; p.send?.({ t: 'me', me: null }); return;
       case 'delete-account': return this.ask(p, async (db) => {

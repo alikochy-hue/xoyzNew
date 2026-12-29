@@ -213,3 +213,6 @@ dialog form{display:grid;gap:10px}
 .gate .seg{margin-bottom:auto}.gate .menu{margin-bottom:auto}.gate>.logo:first-child{margin-top:auto}.ask{display:grid;gap:6px;font-size:18px}.ask p[lang]{font-size:20px;font-weight:500}
 .acct{display:grid;gap:8px}.acct>div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--bg)}.acct dt{color:var(--dim)}.acct dd{font-weight:600;font-size:20px;user-select:text;-webkit-user-select:text}
 .steps{display:grid;gap:8px;counter-reset:s}.steps li{counter-increment:s;padding-inline-start:28px;position:relative}.steps li::before{content:counter(s);position:absolute;inset-inline-start:4px;font-weight:600;color:var(--dim)}.steps .icon{display:inline-block;vertical-align:-5px}
+#link{width:100%;font:inherit;padding:10px 12px;border-radius:12px;background:var(--bg);color:inherit;border:1.5px solid var(--line);user-select:text;-webkit-user-select:text}
+#rcode{font-size:18px;white-space:nowrap}
+#toast{top:auto;border:0;overflow:visible}#toast[hidden]{display:none}

@@ -1,5 +1,5 @@
 // العمليات الوحيدة المسموحة على قاعدة البيانات. تستعملها دالة Supabase، ويستعملها خادم Node مباشرة إن كان معه المفتاح السري.
-const RPC = new Set(['login', 'me', 'rename', 'record', 'tally', 'sync', 'top', 'friends_of', 'befriend', 'unfriend']);
+const RPC = new Set(['login', 'me', 'rename', 'record', 'tally', 'sync', 'set_recovery', 'top', 'friends_of', 'befriend', 'unfriend']);
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function ops({ url, secret, fetch }) {
@@ -16,6 +16,12 @@ export function ops({ url, secret, fetch }) {
   return async (op, args) => {
     if (RPC.has(op)) return call('POST', `/rest/v1/rpc/xoyz_${op}`, args);
     if (op === 'remove' && UUID.test(args.uid)) return void await call('DELETE', `/auth/v1/admin/users/${args.uid}`);
+    if (op === 'recover') { // كلمة سر جديدة لمن معه رمز الاسترجاع
+      const uid = await call('POST', '/rest/v1/rpc/xoyz_recover', { login_email: args.email, code_hash: args.hash });
+      if (!UUID.test(uid)) return uid === 'slow' ? 'slow' : 'bad';
+      try { await call('PUT', `/auth/v1/admin/users/${uid}`, { password: args.password }); return 'ok'; }
+      catch (e) { if (e.code === 'weak_password') return 'weak'; throw e; }
+    }
     if (op === 'signup') {
       try { await call('POST', '/auth/v1/admin/users', { email: args.email, password: args.password, email_confirm: true }); return 'ok'; }
       catch (e) {

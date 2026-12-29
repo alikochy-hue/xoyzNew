@@ -7,16 +7,17 @@ let conf = null, google = false;
 export const enabled = () => !!conf;
 export const signedIn = () => !!saved.load();
 export const hasGoogle = () => google;
+export const hasPassword = () => !!saved.load()?.pw; // وليس حساب Google
 
 const api = async (path, { body, jwt, method = 'POST' } = {}) => {
   const res = await fetch(`${conf.url}/auth/v1/${path}`, {
     method, body: body && JSON.stringify(body),
     headers: { apikey: conf.key, 'Content-Type': 'application/json', ...(jwt && { Authorization: `Bearer ${jwt}` }) },
   });
-  if (!res.ok) throw Object.assign(new Error('auth ' + res.status), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error('auth ' + res.status), { status: res.status, code: (await res.json().catch(() => null))?.error_code });
   return res.status === 204 ? null : res.json().catch(() => null);
 };
-const keep = (s) => saved.save({ access: s.access_token, refresh: s.refresh_token, until: Date.now() + (Number(s.expires_in) || 3600) * 1000 });
+const keep = (s) => saved.save({ access: s.access_token, refresh: s.refresh_token, until: Date.now() + (Number(s.expires_in) || 3600) * 1000, pw: !!s.user?.email?.endsWith('.invalid') });
 const here = () => location.origin + location.pathname;
 
 // يقرأ الإعداد من الخادم، ويلتقط العودة من Google.
@@ -24,7 +25,8 @@ export async function init() {
   if (!available) return { ok: false };
   try { conf = (await (await fetch(base() + '/api/config')).json()).auth; } catch { return { ok: false }; }
   if (!conf) return { ok: false };
-  api('settings', { method: 'GET' }).then((s) => { google = !!s?.external?.google; }, () => {});
+  const settings = api('settings', { method: 'GET' }).then((s) => { google = !!s?.external?.google; }, () => {});
+  if (!signedIn()) await settings; // ليظهر زر Google من أول مرة
   const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
   const failed = q.get('error') || h.get('error');
   try {
@@ -51,6 +53,12 @@ export async function withGoogle() {
 export async function withPassword(name, password) {
   try { keep(await api('token?grant_type=password', { body: { email: await loginEmail(name), password } })); return true; }
   catch (e) { if (e.status === 400) return false; throw e; }
+}
+
+// 'ok' أو 'same' أو 'weak'، وما عداها عطل.
+export async function newPassword(password) {
+  try { await api('user', { method: 'PUT', jwt: await token(), body: { password } }); return 'ok'; }
+  catch (e) { const code = { same_password: 'same', weak_password: 'weak' }[e.code]; if (code) return code; throw e; }
 }
 
 // رمز صالح للخادم، يُجدَّد عند اقتراب انتهائه. الانقطاع المؤقت لا يُخرج اللاعب من حسابه.

@@ -48,6 +48,15 @@ create table if not exists public.xoyz_stats (
 create table if not exists public.xoyz_counted (id text primary key, at timestamptz not null default now());
 create index if not exists xoyz_counted_at on public.xoyz_counted (at);
 
+-- رمز استرجاع كلمة السر لحسابات «اسم وكلمة سر». تُحفظ بصمته وحدها، والرمز نفسه عند اللاعب.
+create table if not exists public.xoyz_recovery (
+  player uuid primary key references auth.users (id) on delete cascade,
+  hash text not null check (hash ~ '^[0-9a-f]{64}$'),
+  tries integer not null default 0,
+  tried_at timestamptz not null default now()
+);
+
+alter table public.xoyz_recovery enable row level security;
 alter table public.xoyz_stats enable row level security;
 alter table public.xoyz_counted enable row level security;
 alter table public.xoyz_players enable row level security;
@@ -62,7 +71,7 @@ $$;
 
 create or replace function public.xoyz_me(uid uuid) returns jsonb
 language sql stable set search_path = '' as $$
-  select to_jsonb(p) - 'created_at' || jsonb_build_object('rank', public.xoyz_rank(uid), 'stats', (
+  select to_jsonb(p) - 'created_at' || jsonb_build_object('rank', public.xoyz_rank(uid), 'recovery', exists (select 1 from public.xoyz_recovery where player = uid), 'stats', (
     select coalesce(jsonb_object_agg(s.kind, to_jsonb(s) - 'kind'), '{}') from (
       select kind, sum(matches)::int as matches, sum(wins)::int as wins, sum(draws)::int as draws, sum(losses)::int as losses,
         sum(rounds)::int as rounds, sum(rounds_won)::int as rounds_won, sum(goals)::int as goals, sum(fives)::int as fives,
@@ -143,6 +152,29 @@ begin
   return public.xoyz_me(uid);
 end $$;
 
+-- يحفظ بصمة رمز جديد. false: الحساب دخل بـ Google وليست له كلمة سر.
+create or replace function public.xoyz_set_recovery(uid uuid, code_hash text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.xoyz_recovery (player, hash) select id, code_hash from auth.users where id = uid and email like 'u-%@players.xoyz.invalid'
+    on conflict (player) do update set hash = excluded.hash, tries = 0;
+  return found;
+end $$;
+
+-- يعيد رقم الحساب إن صح الاسم والرمز، و'slow' بعد 5 محاولات خاطئة في الساعة، وإلا null.
+create or replace function public.xoyz_recover(login_email text, code_hash text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare r public.xoyz_recovery;
+begin
+  select x.* into r from public.xoyz_recovery x join auth.users u on u.id = x.player where u.email = login_email for update of x;
+  if not found then return null; end if;
+  if r.tried_at < now() - interval '1 hour' then r.tries := 0; end if;
+  if r.tries >= 5 then return 'slow'; end if;
+  if r.hash = code_hash then update public.xoyz_recovery set tries = 0 where player = r.player; return r.player::text; end if;
+  update public.xoyz_recovery set tries = r.tries + 1, tried_at = now() where player = r.player;
+  return null;
+end $$;
+
 create or replace function public.xoyz_top() returns jsonb
 language sql stable set search_path = '' as $$
   select coalesce(jsonb_agg(t), '[]') from (
@@ -183,8 +215,8 @@ language sql set search_path = '' as $$
 $$;
 
 -- المنع أولاً ثم السماح للخادم وحده.
-revoke all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends, public.xoyz_stats, public.xoyz_counted from anon, authenticated;
-grant all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends, public.xoyz_stats, public.xoyz_counted to service_role;
+revoke all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends, public.xoyz_stats, public.xoyz_counted, public.xoyz_recovery from anon, authenticated;
+grant all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends, public.xoyz_stats, public.xoyz_counted, public.xoyz_recovery to service_role;
 do $$ declare f regprocedure; begin
   for f in select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname like 'xoyz\_%' loop

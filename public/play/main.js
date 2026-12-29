@@ -13,7 +13,7 @@ import { qrcode } from './vendor/qrcode.js';
 import { sfx, setSound, unlock } from './audio.js';
 import * as store from './store.js';
 import * as account from './account.js';
-import { goodName, MIN_PASS, MAX_PASS } from './shared/login.js';
+import { goodName, goodRecovery, MIN_PASS, MAX_PASS } from './shared/login.js';
 
 const app = document.getElementById('app');
 const dlg = document.getElementById('dialog');
@@ -41,13 +41,15 @@ let setup = null, countdown = null, screen = 'home', installEvt = null, resultTi
 // ---------- أدوات ----------
 let toastTimer;
 const ltr = (s) => '\u200e' + s; // حتى لا تنتقل # إلى نهاية المعرّف في سطر عربي
-function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (toastEl.hidden = true), 2600); }
+if (toastEl.showPopover) toastEl.popover = 'manual'; // فوق النافذة المفتوحة لا تحتها
+function toast(t) { toastEl.textContent = t; toastEl.hidden = false; if (toastEl.popover) { toastEl.hidePopover(); toastEl.showPopover(); } clearTimeout(toastTimer); toastTimer = setTimeout(() => (toastEl.hidden = true), 2600); }
 
 let answer = null;
 function dialog(html, wide) {
   dlg.className = wide ? 'wide' : '';
   dlg.innerHTML = html;
   if (!dlg.open) dlg.showModal();
+  guard();
 }
 const closeDialog = () => dlg.open && dlg.close();
 dlg.addEventListener('close', () => { answer?.(false); answer = null; });
@@ -79,9 +81,22 @@ function show(name, html) {
     if (on) e.scrollLeft += on.left + on.width / 2 - b.left - b.width / 2;
   });
   document.body.dataset.screen = name;
+  guard();
 }
 const head = (title, back = 'home') => `<header class="top"><button class="ib" data-a="${back}" aria-label="${tr('رجوع')}">${icon('back')}</button><h1>${title}</h1></header>`;
 const every = (fn) => { clearInterval(countdown); fn(); countdown = setInterval(fn, 250); };
+
+// زر الرجوع في الهاتف: يغلق النافذة المفتوحة، أو يفتح قائمة المباراة، أو يعود شاشة. ومن الرئيسية يخرج.
+const atRoot = () => !dlg.open && (screen === 'home' || screen === 'lang');
+function guard() { if (!atRoot() && !history.state?.xoyz) history.pushState({ xoyz: 1 }, ''); }
+window.addEventListener('popstate', () => {
+  if (history.state?.xoyz) return;
+  if (atRoot()) return history.back();
+  if (dlg.open) closeDialog();
+  else if (screen === 'game') A.menu();
+  else (app.querySelector('.top [data-a]') ?? app.querySelector('[data-a=home],[data-a=leave],[data-a=league-table]'))?.click();
+  guard();
+});
 
 // ---------- أول فتح: اللغة، ثم الحساب، ثم الرئيسية ----------
 const bigLogo = () => `<h1 class="logo" dir="ltr" aria-label="X O Y Z">${SYMBOLS.map((s) => glyph(s)).join('')}</h1>`;
@@ -185,6 +200,7 @@ function profileScreen() {
   <h2>${tr('الأوسمة')}</h2><div class="medals">${medal('star', 'نامدار', 'أكثر ربطات خماسية', all.namdar)}${medal('bolt', 'پهلوان', 'أعلى مجموع أهداف', all.pahlawan)}</div>
   <h2>${tr('حسب نوع اللعب')}</h2>
   <div class="plays"><h3>${tr('أونلاين')}</h3>${['ranked', 'public', 'room', 'league'].map(row).join('')}<h3>${tr('على الجهاز نفسه')}</h3>${['bots', 'device', 'dleague', 'old'].map(row).join('')}</div>
+  ${me && account.hasPassword() ? `<h2>${tr('حماية الحساب')}</h2>${me.recovery ? '' : `<p>${tr('ليس لحسابك رمز استرجاع. أنشئه الآن لتعود إلى حسابك إن نسيت كلمة السر.')}</p>`}<div class="row"><button class="btn${me.recovery ? '' : ' main'}" data-a="new-recovery">${tr('رمز الاسترجاع')}</button><button class="btn" data-a="password">${tr('تغيير كلمة السر')}</button></div>` : ''}
   ${me ? `<div class="row"><button class="btn quiet" data-a="signout">${tr('تسجيل الخروج')}</button><button class="btn quiet" data-a="delete-account">${tr('حذف الحساب')}</button></div>` : ''}</div>`);
 }
 // الخادم يحسب مباريات الأونلاين لمن دخل حسابه، وما عداها يحسبه الجهاز ثم يرسل مجاميعه.
@@ -203,32 +219,52 @@ function loginDialog(why = tr('الحساب يحفظ أرقامك وترتيبك
   dialog(`<h2>${fresh ? tr('حساب جديد') : tr('تسجيل الدخول')}</h2><p>${why}</p>
   <div class="seg"><button class="${fresh ? 'on' : ''}" data-a="login-tab" data-v="new">${tr('حساب جديد')}</button><button class="${fresh ? '' : 'on'}" data-a="login-tab" data-v="old">${tr('لدي حساب')}</button></div>
   <form data-f="login" data-new="${fresh ? 1 : ''}" novalidate><label class="field">${tr('اسم الدخول')}<input id="lname" maxlength="14" value="${esc(name)}" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-  <label class="field">${tr('كلمة السر')}<span class="peek"><input id="lpass" type="password" dir="ltr" maxlength="${MAX_PASS}" autocomplete="${fresh ? 'new' : 'current'}-password"><button type="button" class="btn" data-a="peek">${tr('إظهار')}</button></span></label>
-  <p class="hint">${fresh ? tr('{0} خانات أو أكثر. احفظها عندك، فلا يمكن استرجاعها بالبريد.', MIN_PASS) : tr('الاسم وكلمة السر اللذان أنشأت بهما حسابك.')}</p>
+  ${passField(tr('كلمة السر'), fresh ? 'new' : 'current')}
+  <p class="hint">${fresh ? tr('{0} خانات أو أكثر.', MIN_PASS) : tr('الاسم وكلمة السر اللذان أنشأت بهما حسابك.')}</p>
   <button class="btn main">${fresh ? tr('أنشئ الحساب') : tr('دخول')}</button></form>
+  ${fresh ? '' : `<button class="btn quiet" data-a="forgot">${tr('نسيت كلمة السر؟')}</button>`}
   ${account.hasGoogle() ? `<button class="btn" data-a="google">${tr('المتابعة بحساب Google')}</button>` : ''}
   <button class="btn quiet" data-a="close">${tr('ليس الآن')}</button>`);
 }
-const loginBusy = (on) => { const b = dlg.querySelector('[data-f=login] .btn.main'); if (b) b.disabled = on; };
-async function logIn(name, pass, created = false) {
+const passField = (label, auto) => `<label class="field">${label}<span class="peek"><input id="lpass" type="password" dir="ltr" maxlength="${MAX_PASS}" autocomplete="${auto}-password"><button type="button" class="btn" data-a="peek">${tr('إظهار')}</button></span></label>`;
+function forgotDialog(name) {
+  signing = null;
+  dialog(`<h2>${tr('استرجاع الحساب')}</h2><p>${tr('اكتب اسم الدخول ورمز الاسترجاع الذي حفظته عند إنشاء الحساب، ثم كلمة سر جديدة.')}</p>
+  <form data-f="recover" novalidate><label class="field">${tr('اسم الدخول')}<input id="lname" maxlength="14" value="${esc(name)}" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+  <label class="field">${tr('رمز الاسترجاع')}<input id="lcode" dir="ltr" maxlength="20" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+  ${passField(tr('كلمة السر الجديدة'), 'new')}<button class="btn main">${tr('غيّر كلمة السر وادخل')}</button></form>
+  <button class="btn quiet" data-a="login" data-v="old">${tr('رجوع')}</button>`);
+}
+const passwordDialog = () => dialog(`<h2>${tr('تغيير كلمة السر')}</h2><form data-f="password" novalidate>${passField(tr('كلمة السر الجديدة'), 'new')}<p class="hint">${tr('{0} خانات أو أكثر.', MIN_PASS)}</p><button class="btn main">${tr('حفظ')}</button></form><button class="btn quiet" data-a="close">${tr('إلغاء')}</button>`);
+const loginBusy = (on) => { const b = dlg.querySelector('form .btn.main'); if (b) b.disabled = on; };
+async function logIn(name, pass, how = true) {
   try {
     if (!await account.withPassword(name, pass)) { loginBusy(false); return toast(tr('الاسم أو كلمة السر غير صحيحة')); }
   } catch (e) { loginBusy(false); return toast(e.status === 429 ? tr('محاولات كثيرة، انتظر دقيقة') : tr('تعذر الدخول، تحقق من الاتصال')); }
   store.savePrefs({ login: name });
   if (!store.profile().name) store.saveProfile({ name });
-  freshLogin = created ? 'new' : true;
+  freshLogin = how;
   closeDialog();
   connect();
   net.name = store.profile().name;
   if (net.ready) { net.send({ t: 'name', name: net.name }); authenticate(); }
   const then = afterLogin; afterLogin = null; then?.();
 }
-// رد الخادم على إنشاء الحساب.
+// إنشاء حساب أو استرجاعه: الخادم ينفذ، ثم ندخل بالاسم وكلمة السر نفسيهما.
+function askServer(m) {
+  loginBusy(true);
+  const mine = signing = { name: m.name, pass: m.pass, old: m.t === 'recover' };
+  connect();
+  setTimeout(() => { if (signing === mine) { signing = null; loginBusy(false); toast(tr('تعذر الاتصال، حاول مرة أخرى')); } }, 15000);
+  net.send(m);
+}
+// رد الخادم على إنشاء الحساب أو استرجاعه.
 function onSignup(code) {
   const s = signing; signing = null;
   if (!s) return;
-  if (code === 'ok') return logIn(s.name, s.pass, true);
+  if (code === 'ok') return logIn(s.name, s.pass, s.old ? 'back' : 'new');
   loginBusy(false);
+  if (s.old) return toast({ weak: tr('كلمة السر سهلة، اختر أصعب منها'), slow: tr('محاولات كثيرة، حاول بعد ساعة') }[code] ?? tr('الاسم أو رمز الاسترجاع غير صحيح'));
   toast({ taken: tr('الاسم محجوز، جرّب اسماً آخر أو أضف إليه رقماً'), weak: tr('كلمة السر سهلة، اختر أصعب منها'), slow: tr('أُنشئت حسابات كثيرة، حاول بعد ساعة') }[code] ?? tr('تحقق من الاسم وكلمة السر'));
 }
 // then: ما كان يريده اللاعب، يُكمَل بعد الدخول.
@@ -483,8 +519,8 @@ function onMe(m) {
   if (screen === 'profile' && !document.activeElement?.matches('input')) profileScreen();
   if (screen === 'ranks') ranks();
   if (screen === 'friends') { if (me) drawFriends(); else home(); }
-  if (first && first.wins + first.draws + first.losses === 0 && freshLogin) {
-    if (freshLogin === 'new' && screen === 'home' && !dlg.open) accountCard();
+  if (first && freshLogin) {
+    if (typeof freshLogin === 'string' && ['home', 'friends', 'online', 'ranks', 'profile'].includes(screen)) { card = freshLogin; net.send({ t: 'recovery' }); }
     else toast(tr('أهلاً {0}، معرّفك {1}', me.name, ltr(me.tag)));
     freshLogin = false;
   }
@@ -492,9 +528,9 @@ function onMe(m) {
   if (box) box.textContent = payagLine();
 }
 const payagLine = () => (me ? tr('رصيدك في التصنيف {0} Payag، ترتيبك {1}', me.payag, me.rank) : '');
-let freshLogin = false; // 'new' = حساب أُنشئ الآن
-const accountCard = () => dialog(`<h2>${tr('حسابك جاهز')}</h2><dl class="acct"><div><dt>${tr('اسم الدخول')}</dt><dd><bdi>${esc(store.prefs().login)}</bdi></dd></div><div><dt>${tr('معرّفك')}</dt><dd dir="ltr">${esc(me.tag)}</dd></div></dl>
-  <p>${tr('ادخل بهذا الاسم وكلمة سرك من أي جهاز. أرسل معرّفك لأصدقائك ليضيفوك.')}</p><button class="btn main" data-a="close">${tr('ابدأ اللعب')}</button>`);
+let freshLogin = false, card = null; // 'new' = حساب أُنشئ الآن، 'back' = استُرجع برمزه
+const accountCard = (code) => dialog(`<h2>${card === 'new' ? tr('حسابك جاهز') : card === 'back' ? tr('عاد إليك حسابك') : tr('رمز استرجاع جديد')}</h2><dl class="acct"><div><dt>${tr('اسم الدخول')}</dt><dd><bdi>${esc(store.prefs().login)}</bdi></dd></div><div><dt>${tr('معرّفك')}</dt><dd dir="ltr">${esc(me.tag)}</dd></div><div><dt>${tr('رمز الاسترجاع')}</dt><dd dir="ltr" id="rcode">${esc(code)}</dd></div></dl>
+  <p>${tr('احفظ رمز الاسترجاع في مكان آمن. به تعود إلى حسابك إن نسيت كلمة السر، ولن يظهر مرة أخرى.')}</p><button class="btn" data-a="copy-code">${icon('copy')} ${tr('انسخ بيانات الحساب')}</button><button class="btn main" data-a="close">${tr('حفظته')}</button>`);
 
 function saveOnlineName() {
   const v = document.getElementById('oname').value.trim();
@@ -503,7 +539,7 @@ function saveOnlineName() {
   return true;
 }
 const createRoom = (mode) => go({ t: 'create', mode, theme: store.prefs().theme });
-const clearLink = () => history.replaceState(null, '', location.pathname);
+const clearLink = () => history.replaceState(history.state, '', location.pathname);
 function go(msg) {
   connect();
   net.name = store.profile().name;
@@ -538,7 +574,8 @@ function onNet(m) {
     return;
   }
   if (m.t === 'error' && ['noroom', 'full'].includes(m.code) && !remote?.msg) { pendingCode = null; clearLink(); if (screen === 'invited') onlineScreen(); }
-  if (m.t === 'signup') return onSignup(m.code);
+  if (m.t === 'signup' || m.t === 'recover') return onSignup(m.code);
+  if (m.t === 'recovery') { accountCard(m.code); card = null; return; }
   if (m.t === 'error' && signing) { signing = null; loginBusy(false); }
   if (m.t === 'error') return toast({ noroom: tr('لا توجد غرفة بهذا الرمز'), full: tr('الغرفة ممتلئة'), busy: tr('الخادم مزدحم، حاول لاحقاً'), taken: tr('اختاره لاعب آخر'), empty: tr('أكمل المقاعد بأصدقاء أو روبوتات أولاً'), crowded: tr('عدد اللاعبين أكبر من هذا الوضع'), slow: tr('محاولات كثيرة، انتظر دقيقة'), login: tr('سجّل الدخول أولاً'), nodb: tr('الحسابات غير مفعّلة على هذا الخادم'), notag: tr('لا يوجد لاعب بهذا المعرّف'), dbfail: tr('تعذر الوصول إلى الحسابات، حاول بعد قليل'), notsaved: tr('لم تُحفظ نتيجة المباراة بسبب عطل في الخادم') }[m.code] ?? tr('حدث خطأ'));
   if (m.t === 'left') { if (remote) remote.msg = null; clearLink(); if (m.kicked) toast(tr('أخرجك المضيف من الغرفة')); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
@@ -552,7 +589,7 @@ function onRoom(m) {
   remote.set(m); remote.checked = true;
   pendingCode = null; queued = null;
   if (!prev) toastEl.hidden = true;
-  if (!m.ranked && location.search !== '?room=' + m.code) history.replaceState(null, '', location.pathname + '?room=' + m.code);
+  if (!m.ranked && location.search !== '?room=' + m.code) history.replaceState(history.state, '', location.pathname + '?room=' + m.code);
   if (m.phase === 'lobby') return lobby();
   const you = m.you >= 0 ? m.you : null;
   const over = m.phase === 'over', mid = m.kind && m.match && you !== null && (over || m.match.phase === 'matchEnd') ? m.mid : null;
@@ -657,9 +694,9 @@ async function scanCode() {
   };
   look();
 }
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); toast(tr('نُسخ الرابط')); }
-  catch { dialog(`<h2>${tr('انسخ الرابط')}</h2><input id="link" dir="ltr" readonly value="${esc(text)}"><div class="row"><button class="btn" data-a="close">${tr('إغلاق')}</button></div>`); document.getElementById('link').select(); }
+async function copy(text, done = tr('نُسخ الرابط')) {
+  try { await navigator.clipboard.writeText(text); toast(done); }
+  catch { dialog(`<h2>${tr('انسخ النص')}</h2><textarea id="link" rows="4" dir="auto" readonly>${esc(text)}</textarea><div class="row"><button class="btn" data-a="close">${tr('إغلاق')}</button></div>`); document.getElementById('link').select(); }
 }
 function bubble(m) {
   const at = (m.seat >= 0 && document.querySelector(`.card[data-seat="${m.seat}"]`)) || null;
@@ -716,6 +753,10 @@ const A = {
     closeDialog(); home();
   },
   tab: (v) => { rankTab = v; openRanks(); },
+  forgot: () => forgotDialog(document.getElementById('lname').value.trim()),
+  password: passwordDialog,
+  'new-recovery': async () => { if (!me.recovery || await ask(tr('رمز استرجاع جديد؟'), tr('يبطل الرمز السابق.'), tr('رمز جديد'))) withAccount({ t: 'recovery' }); },
+  'copy-code': () => copy(`X·O·Y·Z\n${tr('اسم الدخول')}: ${store.prefs().login}\n${tr('معرّفك')}: ${ltr(me.tag)}\n${tr('رمز الاسترجاع')}: ${ltr(document.getElementById('rcode').textContent)}`, tr('نُسخت بيانات الحساب')),
   login: (v) => {
     if (account.enabled()) return loginDialog(undefined, v ? v === 'new' : undefined);
     if (onlineOk) return toast(tr('الحسابات غير متاحة الآن. تحقق من الاتصال'));
@@ -833,6 +874,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) unlo
 document.addEventListener('keydown', unlock);
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-a]');
+  guard();
   if (b && !b.disabled) A[b.dataset.a]?.(b.dataset.v);
 });
 document.addEventListener('change', (e) => {
@@ -855,13 +897,22 @@ document.addEventListener('submit', (e) => {
     const name = document.getElementById('lname').value.trim(), pass = document.getElementById('lpass').value;
     if (!goodName(name)) return toast(tr('اكتب اسم دخول من حرفين إلى 14، بلا رموز'));
     if (pass.length < MIN_PASS) return toast(tr('كلمة السر {0} خانات على الأقل', MIN_PASS));
+    if (!e.target.dataset.new) { loginBusy(true); return logIn(name, pass); }
+    return askServer({ t: 'signup', name, pass });
+  }
+  if (f === 'recover') {
+    const name = document.getElementById('lname').value.trim(), pass = document.getElementById('lpass').value, code = document.getElementById('lcode').value;
+    if (!goodName(name)) return toast(tr('اكتب اسم دخول من حرفين إلى 14، بلا رموز'));
+    if (!goodRecovery(code)) return toast(tr('رمز الاسترجاع 12 خانة'));
+    if (pass.length < MIN_PASS) return toast(tr('كلمة السر {0} خانات على الأقل', MIN_PASS));
+    return askServer({ t: 'recover', name, code, pass });
+  }
+  if (f === 'password') {
+    const pass = document.getElementById('lpass').value;
+    if (pass.length < MIN_PASS) return toast(tr('كلمة السر {0} خانات على الأقل', MIN_PASS));
     loginBusy(true);
-    if (!e.target.dataset.new) return logIn(name, pass);
-    signing = { name, pass };
-    connect();
-    const mine = signing;
-    setTimeout(() => { if (signing === mine) { signing = null; loginBusy(false); toast(tr('تعذر الاتصال، حاول مرة أخرى')); } }, 15000);
-    return net.send({ t: 'signup', name, pass });
+    return account.newPassword(pass).then((r) => { if (r === 'ok') closeDialog(); else loginBusy(false); toast({ ok: tr('تغيرت كلمة السر'), same: tr('هذه كلمة السر الحالية نفسها'), weak: tr('كلمة السر سهلة، اختر أصعب منها') }[r]); },
+      () => { loginBusy(false); toast(tr('لم تتغير كلمة السر. سجّل الخروج وادخل ثم حاول مرة أخرى')); });
   }
   if (f !== 'join' || !saveOnlineName()) return;
   const code = document.getElementById('code').value.replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6f0).trim();
