@@ -1,5 +1,5 @@
 // العمليات الوحيدة المسموحة على قاعدة البيانات. تستعملها دالة Supabase، ويستعملها خادم Node مباشرة إن كان معه المفتاح السري.
-const RPC = new Set(['login', 'me', 'rename', 'record', 'medals', 'top', 'friends_of', 'befriend', 'unfriend']);
+const RPC = new Set(['login', 'me', 'rename', 'record', 'tally', 'sync', 'top', 'friends_of', 'befriend', 'unfriend']);
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function ops({ url, secret, fetch }) {

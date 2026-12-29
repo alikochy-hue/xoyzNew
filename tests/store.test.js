@@ -1,22 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { sum } from '../public/play/shared/stats.js';
 import { THEMES, EMBLEMS } from '../public/play/shared/themes.js';
 
 const data = new Map();
 globalThis.localStorage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
 const s = await import('../public/play/store.js');
 
-test('ملف قديم من v4 يُقرأ كما هو', () => {
+const row = (o) => sum(o);
+test('ملف من نسخة سابقة: الاسم والمعرّف باقيان، ومجاميعه القديمة في سطر مستقل', () => {
   data.set('xoyz_profile', JSON.stringify({ name: 'علي', id: '#XZ892', payag: 12, namdar: 1, pahlawan: 0, wins: 0, matches: 7 }));
-  assert.deepEqual(s.profile(), { name: 'علي', id: '#XZ892', payag: 12, namdar: 1, pahlawan: 0, wins: 0, matches: 7 });
-  s.bump({ wins: 1, matches: 1 });
-  assert.deepEqual([s.profile().wins, s.profile().matches, s.profile().id], [1, 8, '#XZ892']);
+  assert.deepEqual(s.profile(), { name: 'علي', id: '#XZ892' }); s.saveProfile({ name: 'سليم' });
+  assert.deepEqual(s.stats.view(''), { old: row({ matches: 7, payag: 12, namdar: 1 }) });
+});
+test('أرقام الجهاز: بلا حساب، ثم تنتقل إلى أول حساب، ولا تُعرض مرتين بعد وصولها إلى الخادم', () => {
+  data.set('xoyz_stats', '{}');
+  const win = row({ matches: 1, wins: 1, payag: 4 });
+  s.stats.add('', 'bots', win); s.stats.add('', 'bots', win); assert.equal(s.stats.view('').bots.wins, 2); assert.equal(s.stats.pending('#A'), null);
+  s.stats.claim('#A'); assert.deepEqual(s.stats.view(''), {});
+  const p = s.stats.pending('#A'); assert.match(p.device, /^[A-Z0-9]{8}$/); assert.deepEqual(p.stats, { bots: row({ matches: 2, wins: 2, payag: 8 }) });
+  s.stats.add('#A', 'bots', win); assert.equal(s.stats.view('#A', {}).bots.wins, 3); // لعب أثناء الإرسال
+  s.stats.sent('#A', p.stats); assert.equal(s.stats.view('#A', { ...p.stats, room: win }).bots.wins, 3); assert.equal(s.stats.pending('#A').device, p.device);
+  s.stats.sent('#A', s.stats.pending('#A').stats); assert.equal(s.stats.pending('#A'), null);
+  s.stats.add('', 'device', win); s.stats.claim('#A'); assert.equal(s.stats.pending('#A').stats.device.wins, 1); assert.equal(s.stats.pending('#A').stats.bots.wins, 3);
+  s.stats.add('#B', 'bots', win); assert.equal(s.stats.pending('#A').stats.bots.wins, 3); s.stats.drop('#B'); assert.deepEqual(s.stats.view('#B'), {});
+  for (const bad of ['[]', '{"":5}', '{"":{"kinds":{"bots":{"wins":"9"}}}}']) { data.set('xoyz_stats', bad); assert.deepEqual(s.stats.view(''), {}); s.stats.add('', 'bots', win); assert.equal(s.stats.view('').bots.wins, 1); }
 });
 test('بيانات تالفة لا تكسر اللعبة، والمعرّف يثبت بعد توليده', () => {
   for (const bad of ['{', 'null', '[]', '"x"', '{"payag":"9","id":5}']) {
     data.set('xoyz_profile', bad); const p = s.profile();
-    assert.match(p.id, /^#[A-Z0-9]{5}$/); assert.equal(p.payag, 0); assert.equal(s.profile().id, p.id);
+    assert.match(p.id, /^#[A-Z0-9]{5}$/); assert.equal(s.profile().id, p.id);
   }
   data.set('xoyz_lb', '{"a":1}'); assert.deepEqual(s.board(), []);
 });

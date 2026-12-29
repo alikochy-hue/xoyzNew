@@ -1,5 +1,5 @@
 // الدخول عبر Supabase Auth مباشرة: اسم وكلمة سر، أو Google إن كان مفعّلاً في المشروع. بلا مكتبات.
-import { auth as saved } from './store.js';
+import { auth as saved, account as cached } from './store.js';
 import { base, available } from './net.js';
 import { loginEmail } from './shared/login.js';
 
@@ -65,6 +65,6 @@ export async function token() {
 // gone: الحساب محذوف أو جلسته منتهية، فلا داعي لإبلاغ Supabase.
 export function signOut(gone = false) {
   const s = saved.load();
-  saved.clear();
+  saved.clear(); cached.clear();
   if (s && conf && !gone) api('logout?scope=local', { jwt: s.access }).catch(() => {});
 }

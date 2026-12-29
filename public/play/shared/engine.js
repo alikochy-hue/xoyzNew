@@ -53,11 +53,11 @@ export function scoreMove(board, size, cell, player) {
 
 const zeros = (n) => Array(n).fill(0);
 
-function openRound(state, round, totals, fives) {
+function openRound(state, round, totals, fives, won = state.won ?? zeros(state.cfg.players)) {
   const { players, size } = state.cfg;
   return {
-    ...state, round, phase: 'play', totals, fives,
-    base: { totals, fives },
+    ...state, round, phase: 'play', totals, fives, won,
+    base: { totals, fives, won },
     board: Array(size * size).fill(null),
     scored: [], last: null,
     roundScores: zeros(players),
@@ -86,8 +86,20 @@ export function place(state, cell) {
     scored: [...new Set([...state.scored, ...res.lines.flatMap((l) => l.cells)])],
     turn: (p + 1) % players,
   };
-  if (!board.includes(null)) next.phase = isOver(next) ? 'matchEnd' : 'roundEnd';
+  if (!board.includes(null)) {
+    next.phase = isOver(next) ? 'matchEnd' : 'roundEnd';
+    const top = roundWinners(next.roundScores, state.cfg.teams);
+    next.won = (state.won ?? zeros(players)).map((v, k) => v + top.includes(k));
+  }
   return { state: next, event: { type: 'place', player: p, cell, ...res } };
+}
+
+// الفائز بالجولة: صاحب أعلى أهداف فيها، أو أعلى فريق. التعادل على القمة بلا فائز.
+function roundWinners(scores, teams) {
+  const side = teams ? teamOf : (i) => i;
+  const sums = scores.map((_, i) => scores.reduce((a, v, k) => a + (side(k) === side(i) ? v : 0), 0)), best = Math.max(...sums);
+  const top = sums.flatMap((v, i) => (v === best ? [i] : []));
+  return top.every((i) => side(i) === side(top[0])) ? top : [];
 }
 
 function isOver(state) {
@@ -113,7 +125,7 @@ export const nextRound = (state) =>
   state.phase === 'roundEnd' ? openRound(state, state.round + 1, state.totals, state.fives) : null;
 
 export const restartRound = (state) =>
-  openRound(state, state.round, state.base.totals, state.base.fives);
+  openRound(state, state.round, state.base.totals, state.base.fives, state.base.won);
 
 // الترتيب والفائزون وبطل المباراة (MVP). التساوي يبقى تساوياً ولا يُحسم اعتباطاً.
 export function results(state) {

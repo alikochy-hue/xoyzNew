@@ -1,4 +1,5 @@
 import { EMBLEMS, dress } from './shared/themes.js';
+import { FIELDS, sum, clean } from './shared/stats.js';
 
 // الحفظ المحلي، بنفس مفاتيح النسخة السابقة وحقولها.
 const mem = {};
@@ -12,24 +13,61 @@ const write = (k, v) => { mem[k] = v; try { localStorage.setItem(k, JSON.stringi
 const drop = (k) => { delete mem[k]; try { localStorage.removeItem(k); } catch { /* نفس السبب */ } };
 
 const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
-const makeId = () => '#' + Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+const random = (n) => Array.from({ length: n }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 
 export function profile() {
+  books(); // قبل إعادة كتابة ملف قديم فيه مجاميع
   const p = read('xoyz_profile', {}) ?? {};
   const out = {
     name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 14) : '',
-    id: /^#[A-Z0-9]{5}$/.test(p.id) ? p.id : makeId(),
-    payag: num(p.payag), namdar: num(p.namdar), pahlawan: num(p.pahlawan), wins: num(p.wins), matches: num(p.matches),
+    id: /^#[A-Z0-9]{5}$/.test(p.id) ? p.id : '#' + random(5),
   };
   if (out.id !== p.id) write('xoyz_profile', out);
   return out;
 }
 export const saveProfile = (patch) => write('xoyz_profile', { ...profile(), ...patch });
-export function bump(add) {
-  const p = profile();
-  for (const k in add) p[k] += add[k];
-  write('xoyz_profile', p);
+
+// أرقام ما لُعب على هذا الجهاز: سجل لكل حساب استعمله، و'' لمن يلعب بلا حساب.
+// كل سجل { dev, kinds, sent }: مجاميع كل نوع لعب، وآخر ما استلمه الخادم منها.
+const usable = (b) => b && typeof b === 'object' && !Array.isArray(b);
+function books() {
+  const b = read('xoyz_stats', null);
+  if (usable(b)) return b;
+  const p = read('xoyz_profile', {}) ?? {}; // مجاميع النسخ السابقة كانت في الملف بلا تفصيل
+  const old = sum({ matches: num(p.matches), wins: num(p.wins), payag: num(p.payag), namdar: num(p.namdar), pahlawan: num(p.pahlawan) });
+  const first = { '': { dev: random(8), kinds: FIELDS.some((f) => old[f]) ? { old } : {}, sent: {} } };
+  write('xoyz_stats', first);
+  return first;
 }
+const kindsOf = (x) => clean(x?.kinds) ?? {};
+export const stats = {
+  add(tag, kind, row) {
+    const b = books(), x = usable(b[tag]) ? b[tag] : { dev: random(8), sent: {} };
+    const kinds = kindsOf(x);
+    write('xoyz_stats', { ...b, [tag]: { ...x, kinds: { ...kinds, [kind]: sum(kinds[kind], row) } } });
+  },
+  // ما لُعب بلا حساب ينتقل إلى أول حساب يدخل من هذا الجهاز.
+  claim(tag) {
+    const { '': guest, ...b } = books(), kinds = kindsOf(guest);
+    if (!Object.keys(kinds).length) return;
+    write('xoyz_stats', b[tag] ? b : { ...b, [tag]: { ...guest, kinds: {} } });
+    for (const k in kinds) stats.add(tag, k, kinds[k]);
+  },
+  pending(tag) {
+    const x = books()[tag], kinds = kindsOf(x);
+    return x && JSON.stringify(kinds) !== JSON.stringify(clean(x.sent) ?? {}) ? { device: x.dev, stats: kinds } : null;
+  },
+  sent(tag, kinds) { const b = books(); if (b[tag]) write('xoyz_stats', { ...b, [tag]: { ...b[tag], sent: kinds } }); },
+  drop(tag) { const { [tag]: _, ...b } = books(); write('xoyz_stats', b); },
+  // ما في الخادم، وفوقه ما لم يصله من هذا الجهاز بعد.
+  view(tag, server = {}) {
+    const x = books()[tag], kinds = kindsOf(x), sent = clean(x?.sent) ?? {}, out = { ...server };
+    for (const k in kinds) out[k] = Object.fromEntries(FIELDS.map((f) => [f, (server[k]?.[f] ?? 0) + kinds[k][f] - (sent[k]?.[f] ?? 0)]));
+    return out;
+  },
+};
+// آخر نسخة من الحساب، لتظهر بلا إنترنت.
+export const account = { load: () => read('xoyz_me', null), save: (v) => write('xoyz_me', v), clear: () => drop('xoyz_me') };
 
 export const board = () => {
   const l = read('xoyz_lb', []);

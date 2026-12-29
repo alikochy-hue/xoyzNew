@@ -88,3 +88,9 @@ test('التساوي يعطي مراكز مشتركة', () => {
   const r = E.results({ cfg: E.MODES['3'], totals: [6, 6, 2] });
   assert.deepEqual([r.ranking.map((x) => x.rank), r.draw], [[1, 1, 3], true]);
 });
+
+test('الجولات المكسوبة: للأعلى في الجولة أو لفريقه، والتعادل بلا فائز، وإعادة الجولة لا تغيّرها', () => {
+  const run = (mode, scores) => { const s = E.createMatch(E.MODES[mode]), n = s.board.length; return E.place({ ...s, board: s.board.map((_, i) => (i ? i % 2 ? 7 : 8 : null)), roundScores: scores, totals: scores }, 0).state; };
+  assert.deepEqual(run('2', [2, 4]).won, [0, 1]); assert.deepEqual(run('3', [4, 4, 2]).won, [0, 0, 0]); assert.deepEqual(run('4t', [2, 6, 6, 0]).won, [1, 0, 1, 0]); assert.deepEqual(run('4t', [2, 6, 4, 0]).won, [0, 0, 0, 0]);
+  const second = E.nextRound(run('2', [2, 4])); assert.deepEqual([second.won, E.restartRound({ ...second, won: [9, 9] }).won], [[0, 1], [0, 1]]);
+});

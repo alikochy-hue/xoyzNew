@@ -4,11 +4,13 @@ import { LEVELS } from './shared/ai.js';
 import { PAYAG } from './shared/league.js';
 import { piece, mark, icon } from './glyphs.js';
 import { sfx } from './audio.js';
+import { tr, count, showName } from './i18n.js';
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const RING = 2 * Math.PI * 20;
-// العدد مع المعدود: هدف، هدفان، 4 أهداف، 13 هدفاً
-export const goals = (n) => (n === 1 ? 'هدف' : n === 2 ? 'هدفان' : `${n} ${n % 100 >= 3 && n % 100 <= 10 || n === 0 ? 'أهداف' : 'هدفاً'}`);
+// اسم لاعب جاهز للعرض داخل HTML
+export const who = (s) => esc(showName(s));
+export const gain = (n) => `<bdi dir="ltr">+${n}</bdi> ${tr('Payag')}`;
 export const payagFor = (mine, other) => (mine > other ? PAYAG.win : mine === other ? PAYAG.draw : PAYAG.loss);
 const LINE = { 3: 'ثلاثي', 4: 'رباعي', 5: 'خماسي', 6: 'سداسي' };
 
@@ -31,23 +33,23 @@ export class GameView {
     this.root.innerHTML = `
 <section class="game n${cfg.players}${cfg.teams ? ' has-teams' : ''}">
   <header class="gbar">
-    <button class="ib" data-a="menu" aria-label="القائمة">${icon('menu')}</button>
-    ${this.s.online ? `<button class="ib" data-a="chat" aria-label="رسالة سريعة">${icon('chat')}</button>` : `
-    <button class="ib" data-a="undo" aria-label="تراجع" title="تراجع">${icon('undo')}</button>
-    <button class="ib" data-a="pause" aria-label="إيقاف مؤقت" title="إيقاف مؤقت">${icon('pause')}</button>`}
+    <button class="ib" data-a="menu" aria-label="${tr('القائمة')}">${icon('menu')}</button>
+    ${this.s.online ? `<button class="ib" data-a="chat" aria-label="${tr('رسالة سريعة')}">${icon('chat')}</button>` : `
+    <button class="ib" data-a="undo" aria-label="${tr('تراجع')}" title="${tr('تراجع')}">${icon('undo')}</button>
+    <button class="ib" data-a="pause" aria-label="${tr('إيقاف مؤقت')}" title="${tr('إيقاف مؤقت')}">${icon('pause')}</button>`}
     <div class="gtitle"><b class="round"></b>${this.title ? `<small>${esc(this.title)}</small>` : ''}</div>
-    <div class="timer" role="timer" aria-label="الوقت المتبقي"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="20"/><circle class="arc" cx="24" cy="24" r="20" stroke-dasharray="${RING}"/></svg><b></b></div>
+    <div class="timer" role="timer" aria-label="${tr('الوقت المتبقي')}"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="20"/><circle class="arc" cx="24" cy="24" r="20" stroke-dasharray="${RING}"/></svg><b></b></div>
   </header>
   <div class="cards">${this.s.seats.map((_, i) => `
     <article class="card s${this.sym(i)}" data-seat="${i}">
       ${this.marked(i)}
       <div class="who"><span class="name"></span><small class="tag"></small></div>
-      <span class="rs"><b>0</b><small>أهداف</small></span>
-      <small class="ts">المجموع <b>0</b></small>
+      <span class="rs"><b>0</b><small>${tr('أهداف')}</small></span>
+      <small class="ts">${tr('المجموع')} <b>0</b></small>
     </article>`).join('')}</div>
-  ${cfg.teams ? `<div class="teams">${['A', 'B'].map((t, k) => `<div class="team"><span>${this.piece(k)}${this.piece(k + 2)} فريق ${t}</span><b data-team="${k}">0</b></div>`).join('')}</div>` : ''}
+  ${cfg.teams ? `<div class="teams">${['A', 'B'].map((t, k) => `<div class="team"><span>${this.piece(k)}${this.piece(k + 2)} ${tr('فريق {0}', t)}</span><b data-team="${k}">0</b></div>`).join('')}</div>` : ''}
   <div class="stage">
-    <div class="board" style="--n:${n}" role="grid" aria-label="لوحة اللعب">${Array.from({ length: n * n }, (_, i) => `<button class="cell" data-a="cell" data-v="${i}"></button>`).join('')}</div>
+    <div class="board" style="--n:${n}" role="grid" aria-label="${tr('لوحة اللعب')}">${Array.from({ length: n * n }, (_, i) => `<button class="cell" data-a="cell" data-v="${i}"></button>`).join('')}</div>
     <div class="cover" hidden></div>
     <div class="sheet" hidden></div>
     <div class="five" hidden aria-hidden="true"><div></div></div>
@@ -71,22 +73,22 @@ export class GameView {
   update(ev) {
     const { state: st, seats } = this.s, { cfg } = st, playing = st.phase === 'play';
     const mine = this.s.isHumanTurn();
-    this.el.round.textContent = st.round >= cfg.rounds ? 'جولة حاسمة' : `الجولة ${st.round + 1}/${cfg.rounds}`;
+    this.el.round.textContent = st.round >= cfg.rounds ? tr('جولة حاسمة') : tr('الجولة {0}/{1}', st.round + 1, cfg.rounds);
     this.el.board.classList.toggle('ready', mine);
     this.cells.forEach((c, i) => {
       const p = st.board[i], key = p === null ? '' : this.sym(p);
       if (c.dataset.s !== key) { c.innerHTML = key && this.marked(p); c.dataset.s = key; }
       c.classList.toggle('scored', st.scored.includes(i));
       c.classList.toggle('last', st.last === i);
-      c.setAttribute('aria-label', `صف ${Math.floor(i / cfg.size) + 1} عمود ${(i % cfg.size) + 1}: ${key || 'فارغة'}`);
+      c.setAttribute('aria-label', tr('صف {0} عمود {1}: {2}', Math.floor(i / cfg.size) + 1, (i % cfg.size) + 1, key || tr('فارغة')));
       c.setAttribute('aria-disabled', !(mine && p === null));
     });
     this.cards.forEach((el, i) => {
       const s = seats[i];
       el.classList.toggle('active', playing && st.turn === i);
       el.classList.toggle('off', s.on === false || !!s.away);
-      el.querySelector('.name').textContent = s.name;
-      el.querySelector('.tag').textContent = s.away ? 'روبوت بديل' : s.on === false ? 'انقطع' : s.bot ? LEVELS[s.bot] : i === this.you ? 'أنت' : '';
+      el.querySelector('.name').textContent = showName(s.name);
+      el.querySelector('.tag').textContent = s.away ? tr('روبوت بديل') : s.on === false ? tr('انقطع') : s.bot ? tr(LEVELS[s.bot]) : i === this.you ? tr('أنت') : '';
       el.querySelector('.rs b').textContent = st.roundScores[i];
       el.querySelector('.ts b').textContent = st.totals[i];
     });
@@ -96,7 +98,7 @@ export class GameView {
     if (this.el.undo) this.el.undo.disabled = !this.s.canUndo();
     if (this.el.pause) this.el.pause.disabled = !playing || this.s.paused;
     this.el.cover.hidden = !this.s.paused;
-    if (this.s.paused) this.el.cover.innerHTML = `<div class="panel"><h2>متوقفة مؤقتاً</h2><p>اللوحة مخفية حتى تعود.</p><button class="btn main" data-a="resume">${icon('play')} متابعة اللعب</button></div>`;
+    if (this.s.paused) this.el.cover.innerHTML = `<div class="panel"><h2>${tr('متوقفة مؤقتاً')}</h2><p>${tr('اللوحة مخفية حتى تعود.')}</p><button class="btn main" data-a="resume">${icon('play')} ${tr('متابعة اللعب')}</button></div>`;
     this.sheet(st, cfg, ev);
     this.say(ev, st, seats, playing);
     if (ev) this.effects(ev);
@@ -111,22 +113,22 @@ export class GameView {
     if (!show) return;
     if (ev) this.el.sheet.style.animationDelay = `${ev.fives ? 2500 : ev.points ? 600 : 250}ms`;
     const extra = !end && st.round + 1 >= cfg.rounds;
-    const [x, y] = st.totals, won = end && (x === y ? 'تعادل' : `فاز ${esc(this.s.seats[x > y ? 0 : 1].name)}`);
-    this.el.sheet.innerHTML = `<div class="panel"><h2>${won || (extra ? 'تعادل، جولة حاسمة' : `انتهت الجولة ${st.round + 1} من ${cfg.rounds}`)}</h2>
-      <ul class="mini">${st.roundScores.map((v, i) => `<li class="s${this.sym(i)}">${this.piece(i)}<span>${esc(this.s.seats[i].name)}</span><b>${end ? st.totals[i] : '+' + v}</b><small>${end ? (this.s.msg.stage === 'group' ? `<span dir="ltr">+${payagFor(st.totals[i], st.totals[1 - i])} Payag</span>` : '') : `المجموع ${st.totals[i]}`}</small></li>`).join('')}</ul>
-      ${end ? '' : this.s.online ? '<p class="next-in"></p>' : `<button class="btn main" data-a="next-round">ابدأ الجولة ${st.round + 2}</button>`}</div>`;
+    const [x, y] = st.totals, won = end && (x === y ? tr('تعادل|result') : tr('فاز {0}', who(this.s.seats[x > y ? 0 : 1].name)));
+    this.el.sheet.innerHTML = `<div class="panel"><h2>${won || (extra ? tr('تعادل، جولة حاسمة') : tr('انتهت الجولة {0} من {1}', st.round + 1, cfg.rounds))}</h2>
+      <ul class="mini">${st.roundScores.map((v, i) => `<li class="s${this.sym(i)}">${this.piece(i)}<span>${who(this.s.seats[i].name)}</span><b>${end ? st.totals[i] : '+' + v}</b><small>${end ? (this.s.msg.stage === 'group' ? gain(payagFor(st.totals[i], st.totals[1 - i])) : '') : tr('المجموع {0}', st.totals[i])}</small></li>`).join('')}</ul>
+      ${end ? '' : this.s.online ? '<p class="next-in"></p>' : `<button class="btn main" data-a="next-round">${tr('ابدأ الجولة {0}', st.round + 2)}</button>`}</div>`;
   }
 
   say(ev, st, seats, playing) {
-    const name = (i) => seats[i].name;
+    const name = (i) => showName(seats[i].name);
     let t = '';
     if (ev?.type === 'place' && ev.points) {
-      const kinds = ev.lines.map((l) => LINE[l.length]).join(' + ');
-      t = `${name(ev.player)}: ${kinds}، ${goals(ev.points)}`;
+      const kinds = ev.lines.map((l) => tr(LINE[l.length])).join(' + ');
+      t = tr('{0}: {1}، {2}', name(ev.player), kinds, count(ev.points, 'goal'));
     } else if (ev?.type === 'skip') {
-      t = ev.warn ? `انتبه يا ${name(ev.player)}، انتهى وقتك ثلاث مرات متتالية` : `انتهى وقت ${name(ev.player)}، انتقل الدور`;
-    } else if (ev?.type === 'undo') t = 'تم التراجع';
-    else if (playing) t = this.you === st.turn ? 'دورك الآن' : `دور ${name(st.turn)}`;
+      t = ev.warn ? tr('انتبه يا {0}، انتهى وقتك ثلاث مرات متتالية', name(ev.player)) : tr('انتهى وقت {0}، انتقل الدور', name(ev.player));
+    } else if (ev?.type === 'undo') t = tr('تم التراجع');
+    else if (playing) t = this.you === st.turn ? tr('دورك الآن') : tr('دور {0}', name(st.turn));
     this.el.status.textContent = t;
   }
 
@@ -145,7 +147,7 @@ export class GameView {
     }
     if (ev.fives) {
       this.el.five.className = 'five s' + this.sym(ev.player);
-      this.el.five2.innerHTML = `${this.piece(ev.player)}<b>5 IN A ROW!</b><span>${esc(this.s.seats[ev.player].name)}</span>`;
+      this.el.five2.innerHTML = `${this.piece(ev.player)}<b>5 IN A ROW!</b><span>${who(this.s.seats[ev.player].name)}</span>`;
       this.el.five.hidden = false;
       clearTimeout(this.fx);
       this.fx = setTimeout(() => { this.el.five.hidden = true; }, 2500);
@@ -161,7 +163,7 @@ export class GameView {
     if (playing && !this.s.paused && secs <= 10 && secs > 0 && secs !== this.lastSec) sfx(secs % 2 ? 'tock' : 'tick');
     this.lastSec = secs;
     const nx = this.root.querySelector('.next-in');
-    if (nx) nx.textContent = `الجولة التالية بعد ${Math.ceil((this.s.nextIn?.() ?? 0) / 1000)} ثوانٍ`;
+    if (nx) nx.textContent = tr('الجولة التالية بعد {0}', count(Math.ceil((this.s.nextIn?.() ?? 0) / 1000), 'second'));
   }
 }
 

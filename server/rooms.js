@@ -5,6 +5,7 @@ import { Session, realClock, simulate } from '../public/play/shared/session.js';
 import * as League from '../public/play/shared/league.js';
 import { QUICK } from '../public/play/shared/chat.js';
 import { dress, isTheme, inTheme } from '../public/play/shared/themes.js';
+import { tally, clean, sum } from '../public/play/shared/stats.js';
 import { goodName, loginEmail, MIN_PASS, MAX_PASS } from '../public/play/shared/login.js';
 
 export const T = {
@@ -120,6 +121,14 @@ export class Lobby {
         for (const q of this.players.values()) if (q.user?.id === p.user?.id && q !== p) { q.user = null; q.send?.({ t: 'me', me: null }); }
         p.user = null; p.send?.({ t: 'me', me: null, deleted: true });
       });
+      // أرقام اللعب على جهاز اللاعب بلا خادم. مجاميع لا فروق، فإعادة إرسالها لا تضاعفها.
+      case 'sync': return this.ask(p, async (db) => {
+        const stats = clean(m.stats);
+        if (!p.user) return fail('login');
+        if (!stats || !/^[A-Za-z0-9]{8}$/.test(m.device)) return fail('bad');
+        p.user = await db.sync(p.user.id, m.device, stats) ?? p.user;
+        p.send?.({ t: 'me', me: p.user, synced: m.n });
+      });
       case 'top': return this.ask(p, async (db) => {
         if (!this.topAt || this.clock.now() - this.topAt > 15_000) { this.top = await db.top(); this.topAt = this.clock.now(); }
         if (p.user) { p.user = await db.me(p.user.id) ?? p.user; p.send?.({ t: 'me', me: p.user }); }
@@ -210,18 +219,17 @@ export class Lobby {
   }
 
   // الحفظ آمن للإعادة لأن رقم المباراة فريد في القاعدة.
-  async saveRanked(row, players, tries = 0) {
+  async save(players, run, tries = 0) {
     try {
-      await this.db.record(row);
-      this.topAt = 0;
+      await run(this.db);
       for (const p of players) {
         if (!p.user) continue;
         p.user = await this.db.me(p.user.id) ?? p.user;
         p.send?.({ t: 'me', me: p.user });
       }
     } catch (e) {
-      this.log('ranked save', e.message);
-      if (tries < 4) this.clock.set(() => this.saveRanked(row, players, tries + 1), 2000 * 3 ** tries);
+      this.log('save', e.message);
+      if (tries < 4) this.clock.set(() => this.save(players, run, tries + 1), 2000 * 3 ** tries);
       else players.forEach((p) => p.send?.({ t: 'error', code: 'notsaved' }));
     }
   }
@@ -357,7 +365,7 @@ export class Room {
   leave(p) {
     this.cancel('gone:' + p.id);
     const i = this.seatOf(p);
-    if (i >= 0 && this.ranked && this.phase === 'play') this.giveUp(i);
+    if (i >= 0 && this.phase === 'play') { if (this.ranked) this.giveUp(i); else this.walkout(i); }
     p.room = null;
     this.spectators.delete(p);
     if (i >= 0) {
@@ -391,7 +399,8 @@ export class Room {
   }
 
   open(cfg, seats, extra = {}) {
-    const table = { mid: newId(), seats, seq: 0, done: false, ...extra };
+    const table = { mid: newId(), seats, seq: 0, done: false, ...extra }, people = seats.filter((i) => this.seats[i].p).length;
+    table.kind = this.ranked ? 'ranked' : isLeague(this.mode) ? 'league' : people < 2 ? 'bots' : this.public || this.listed ? 'public' : 'room';
     table.session = new Session({
       cfg, online: true, clock: this.clock, ...this.lobby.opts,
       seats: seats.map((i) => { const s = this.seats[i]; return { name: s.name, bot: s.p ? (s.away ? SUB_LEVEL : 0) : s.bot, sym: SYMBOLS[i], em: s.em }; }),
@@ -414,7 +423,26 @@ export class Room {
     this.sync(table, e);
   }
 
+  // سطر إحصاءات لكل حساب على الطاولة، يُحفظ برقم المباراة.
+  rows(table, uids, quit = null) {
+    const { state } = table.session;
+    return uids.flatMap((uid, k) => (uid ? [{ uid, kind: table.kind, ...tally(state, k, { quit, payag: !table.type || table.type === 'group' }) }] : []));
+  }
+  keep(id, rows) {
+    if (!this.lobby.db || !rows.length) return;
+    const players = this.people().filter((p) => rows.some((r) => r.uid === p.user?.id));
+    this.lobby.save(players, (db) => db.tally(id, rows));
+  }
+  // من يترك مباراة وفيها غيره من الناس تُحسب عليه خسارة، ويكمل روبوت مكانه.
+  walkout(i) {
+    const t = this.tableOf(i), uid = this.seats[i].p.user?.id;
+    if (!uid || !t || t.done || t.seats.every((k) => k === i || !this.seats[k].p)) return;
+    const k = t.seats.indexOf(i);
+    this.keep(`${t.mid}:${k}`, this.rows(t, t.seats.map((x) => (x === i ? uid : null)), k));
+  }
+
   ended(table) {
+    if (!this.ranked) this.keep(table.mid, this.rows(table, table.seats.map((i) => this.seats[i].p?.user?.id)));
     if (isLeague(this.mode)) {
       this.league = League.record(this.league, table.session.state, table.index);
       return this.after('hold:' + table.mid, T.hold, () => {
@@ -449,11 +477,11 @@ export class Room {
   crown() {
     this.phase = 'over';
     this.votes.clear();
-    const a = League.awards(this.league), { db } = this.lobby;
-    this.seats.forEach((s, i) => {
-      const n = +a.namdar.includes(i), w = +a.pahlawan.includes(i);
-      if (db && s.p?.user && n + w) db.medals(s.p.user.id, n, w).catch((e) => this.lobby.log('medals', e.message));
-    });
+    const a = League.awards(this.league);
+    this.keep(newId(), this.seats.flatMap((s, i) => {
+      const medals = { namdar: +a.namdar.includes(i), pahlawan: +a.pahlawan.includes(i) };
+      return s.p?.user && medals.namdar + medals.pahlawan ? [{ uid: s.p.user.id, kind: 'league', ...sum(medals) }] : [];
+    }));
     this.after('rematch', T.leagueEnd, () => { this.toLobby(); this.settle(); });
   }
 
@@ -472,9 +500,8 @@ export class Room {
   settleRanked(table) {
     const { totals } = table.session.state, r = results(table.session.state);
     const win = this.forfeit !== null ? 2 - this.forfeit : r.draw ? 0 : r.winners[0] + 1;
-    this.lobby.saveRanked(
-      { match_id: table.mid, a: this.uids[0], b: this.uids[1], sa: totals[0], sb: totals[1], win, quit: this.forfeit !== null },
-      this.seats.map((s) => s.p).filter(Boolean));
+    const row = { match_id: table.mid, a: this.uids[0], b: this.uids[1], sa: totals[0], sb: totals[1], win, quit: this.forfeit !== null }, rows = this.rows(table, this.uids, this.forfeit);
+    this.lobby.save(this.seats.map((s) => s.p).filter(Boolean), async (db) => { await db.record(row); await db.tally(table.mid, rows); this.lobby.topAt = 0; });
     this.after('rematch', T.leagueEnd, () => this.close());
   }
 
@@ -578,7 +605,7 @@ export class Room {
       you: idx.indexOf(seat), seat, host: this.host ? this.seatOf(this.host) : -1, watching: this.spectators.size,
       seats: idx.map((i) => { const x = this.seats[i]; return { name: x.name, sym: SYMBOLS[i], em: x.em, id: x.p?.id ?? null, bot: x.p ? (x.away ? SUB_LEVEL : 0) : x.bot, away: x.away, on: x.p ? x.p.online : true, vote: x.p ? this.votes.has(x.p.id) : true }; }),
       waiting: this.seats.filter((x) => x.p && !this.votes.has(x.p.id)).map((x) => x.name),
-      match: s?.state ?? null, mid: t?.mid ?? null, stage: t?.type ?? null, left: s && !t.done ? s.remaining() : 0,
+      match: s?.state ?? null, mid: t?.mid ?? null, kind: t?.kind ?? null, stage: t?.type ?? null, left: s && !t.done ? s.remaining() : 0,
       forfeit: this.forfeit, league: this.league && { players: this.league.players, matches: this.league.matches, playoffs: this.league.playoffs, out: this.league.out, final: this.league.final },
       nextIn: t ? this.leftOf('next:' + t.mid) : null, waveIn: this.leftOf('wave'), rematchIn: this.leftOf('rematch'), startIn: this.leftOf('auto'),
       seq: t?.seq ?? 0, event: t && t === table ? event ?? null : null,

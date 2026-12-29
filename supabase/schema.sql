@@ -11,8 +11,6 @@ create table if not exists public.xoyz_players (
   wins integer not null default 0,
   draws integer not null default 0,
   losses integer not null default 0,
-  namdar integer not null default 0,
-  pahlawan integer not null default 0,
   created_at timestamptz not null default now()
 );
 create index if not exists xoyz_players_rank on public.xoyz_players (payag desc, points desc);
@@ -36,6 +34,22 @@ create table if not exists public.xoyz_friends (
 );
 create index if not exists xoyz_friends_back on public.xoyz_friends (friend);
 
+-- إحصاءات كل حساب لكل نوع لعب. device فارغ = كتبها الخادم، وإلا فهي مجاميع جهاز من أجهزة اللاعب.
+create table if not exists public.xoyz_stats (
+  player uuid not null references public.xoyz_players (id) on delete cascade,
+  kind text not null check (kind in ('ranked', 'public', 'room', 'league', 'bots', 'device', 'dleague', 'old')),
+  device text not null default '' check (device ~ '^([A-Za-z0-9]{8})?$'),
+  matches integer not null default 0, wins integer not null default 0, draws integer not null default 0, losses integer not null default 0,
+  rounds integer not null default 0, rounds_won integer not null default 0, goals integer not null default 0, fives integer not null default 0,
+  payag integer not null default 0, namdar integer not null default 0, pahlawan integer not null default 0,
+  primary key (player, kind, device)
+);
+-- أرقام المباريات التي حُسبت، حتى لا تُحسب مباراة مرتين إن أُعيد إرسالها. تُمسح بعد يومين.
+create table if not exists public.xoyz_counted (id text primary key, at timestamptz not null default now());
+create index if not exists xoyz_counted_at on public.xoyz_counted (at);
+
+alter table public.xoyz_stats enable row level security;
+alter table public.xoyz_counted enable row level security;
 alter table public.xoyz_players enable row level security;
 alter table public.xoyz_matches enable row level security;
 alter table public.xoyz_friends enable row level security;
@@ -48,7 +62,12 @@ $$;
 
 create or replace function public.xoyz_me(uid uuid) returns jsonb
 language sql stable set search_path = '' as $$
-  select to_jsonb(p) - 'created_at' || jsonb_build_object('rank', public.xoyz_rank(uid))
+  select to_jsonb(p) - 'created_at' || jsonb_build_object('rank', public.xoyz_rank(uid), 'stats', (
+    select coalesce(jsonb_object_agg(s.kind, to_jsonb(s) - 'kind'), '{}') from (
+      select kind, sum(matches)::int as matches, sum(wins)::int as wins, sum(draws)::int as draws, sum(losses)::int as losses,
+        sum(rounds)::int as rounds, sum(rounds_won)::int as rounds_won, sum(goals)::int as goals, sum(fives)::int as fives,
+        sum(payag)::int as payag, sum(namdar)::int as namdar, sum(pahlawan)::int as pahlawan
+      from public.xoyz_stats where player = uid group by kind) s))
   from public.xoyz_players p where p.id = uid;
 $$;
 
@@ -90,10 +109,39 @@ begin
   return true;
 end $$;
 
-create or replace function public.xoyz_medals(uid uuid, n integer, p integer) returns void
-language sql set search_path = '' as $$
-  update public.xoyz_players set namdar = namdar + n, pahlawan = pahlawan + p where id = uid;
-$$;
+-- يضيف مباراة إلى إحصاءات كل حساب لعبها. rows: [{ uid, kind, matches, wins, ... }]
+create or replace function public.xoyz_tally(match_id text, rows jsonb) returns boolean
+language plpgsql set search_path = '' as $$
+begin
+  delete from public.xoyz_counted where at < now() - interval '2 days';
+  insert into public.xoyz_counted (id) values (match_id) on conflict (id) do nothing;
+  if not found then return false; end if;
+  insert into public.xoyz_stats as s (player, kind, matches, wins, draws, losses, rounds, rounds_won, goals, fives, payag, namdar, pahlawan)
+    select r.uid, r.kind, sum(r.matches), sum(r.wins), sum(r.draws), sum(r.losses), sum(r.rounds), sum(r.rounds_won), sum(r.goals), sum(r.fives), sum(r.payag), sum(r.namdar), sum(r.pahlawan)
+    from jsonb_to_recordset(rows) as r(uid uuid, kind text, matches int, wins int, draws int, losses int, rounds int, rounds_won int, goals int, fives int, payag int, namdar int, pahlawan int)
+    join public.xoyz_players p on p.id = r.uid group by r.uid, r.kind
+  on conflict (player, kind, device) do update set
+    matches = s.matches + excluded.matches, wins = s.wins + excluded.wins, draws = s.draws + excluded.draws, losses = s.losses + excluded.losses,
+    rounds = s.rounds + excluded.rounds, rounds_won = s.rounds_won + excluded.rounds_won, goals = s.goals + excluded.goals, fives = s.fives + excluded.fives,
+    payag = s.payag + excluded.payag, namdar = s.namdar + excluded.namdar, pahlawan = s.pahlawan + excluded.pahlawan;
+  return true;
+end $$;
+
+-- مجاميع جهاز من أجهزة اللاعب، تحل محل ما أرسله الجهاز نفسه من قبل. 20 جهازاً على الأكثر.
+create or replace function public.xoyz_sync(uid uuid, device text, stats jsonb) returns jsonb
+language plpgsql set search_path = '' as $$
+begin
+  if (select count(distinct s.device) from public.xoyz_stats s where s.player = uid and s.device not in ('', xoyz_sync.device)) < 20 then
+    insert into public.xoyz_stats as s (player, kind, device, matches, wins, draws, losses, rounds, rounds_won, goals, fives, payag, namdar, pahlawan)
+      select uid, k.key, xoyz_sync.device, r.matches, r.wins, r.draws, r.losses, r.rounds, r.rounds_won, r.goals, r.fives, r.payag, r.namdar, r.pahlawan
+      from jsonb_each(stats) k, jsonb_to_record(k.value) as r(matches int, wins int, draws int, losses int, rounds int, rounds_won int, goals int, fives int, payag int, namdar int, pahlawan int)
+      where k.key <> 'ranked'
+    on conflict on constraint xoyz_stats_pkey do update set
+      matches = excluded.matches, wins = excluded.wins, draws = excluded.draws, losses = excluded.losses, rounds = excluded.rounds, rounds_won = excluded.rounds_won,
+      goals = excluded.goals, fives = excluded.fives, payag = excluded.payag, namdar = excluded.namdar, pahlawan = excluded.pahlawan;
+  end if;
+  return public.xoyz_me(uid);
+end $$;
 
 create or replace function public.xoyz_top() returns jsonb
 language sql stable set search_path = '' as $$
@@ -135,8 +183,8 @@ language sql set search_path = '' as $$
 $$;
 
 -- المنع أولاً ثم السماح للخادم وحده.
-revoke all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends from anon, authenticated;
-grant all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends to service_role;
+revoke all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends, public.xoyz_stats, public.xoyz_counted from anon, authenticated;
+grant all on public.xoyz_players, public.xoyz_matches, public.xoyz_friends, public.xoyz_stats, public.xoyz_counted to service_role;
 do $$ declare f regprocedure; begin
   for f in select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname like 'xoyz\_%' loop

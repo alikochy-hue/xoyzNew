@@ -5,6 +5,8 @@ import { connectDb } from '../server/db.js';
 import { fakeSupabase, SECRET, PUBLIC } from './fake-supabase.js';
 import { FakeClock, seeded } from './helpers.js';
 import { makeHandler } from '../supabase/functions/xoyz/handler.js';
+import { tally, sum } from '../public/play/shared/stats.js';
+import * as League from '../public/play/shared/league.js';
 import { loginEmail } from '../public/play/shared/login.js';
 
 let sb; before(async () => { sb = await fakeSupabase(); }); after(() => sb.close());
@@ -68,7 +70,7 @@ test('دالة Supabase تقبل توقيع الخادم وحده', async () => 
 });
 test('المتصفح لا يصل إلى الجداول ولا الدوال مباشرة', async () => {
   const r = await fetch(sb.url + '/rest/v1/rpc/xoyz_top', { method: 'POST', headers: { apikey: PUBLIC }, body: '{}' }); assert.equal(r.status, 401);
-  for (const role of ['anon', 'authenticated']) for (const q of ['select * from public.xoyz_players', "select public.xoyz_top()", "select public.xoyz_medals('00000000-0000-0000-0000-000000000000', 1, 1)"])
+  for (const role of ['anon', 'authenticated']) for (const q of ['select * from public.xoyz_players', "select public.xoyz_top()", "select public.xoyz_tally('x', '[]')", 'select * from public.xoyz_stats'])
     await assert.rejects(sb.pg.transaction(async (tx) => { await tx.query('set local role ' + role); await tx.query(q); }), /permission denied/);
 });
 test('مباراة تصنيف كاملة تُحفظ مرة واحدة وتحدّث Payag', async () => {
@@ -80,6 +82,7 @@ test('مباراة تصنيف كاملة تُحفظ مرة واحدة وتحدّ
   await until(() => a.of('me').me.wins + a.of('me').me.losses + a.of('me').me.draws === 1 && b.of('me').me.wins + b.of('me').me.losses + b.of('me').me.draws === 1);
   const [s1, s2] = a.room.match.totals, want = s1 > s2 ? [4, 0] : s1 < s2 ? [0, 4] : [1, 1];
   assert.deepEqual([a.of('me').me.payag, b.of('me').me.payag, a.of('me').me.points], [...want, s1]);
+  await until(() => a.of('me').me.stats.ranked); assert.equal(a.of('me').me.stats.ranked.payag, want[0]);
   const mid = a.room.mid;
   assert.equal(await lobby.db.record({ match_id: mid, a: a.p.user.id, b: b.p.user.id, sa: 1, sb: 0, win: 1, quit: false }), false);
   a.do('rematch', { yes: true }); assert.equal(a.room.phase, 'over');
@@ -109,6 +112,37 @@ test('المطابقة: القريب أولاً، والبعيد بعد الان
   const e = await user('e', 'q5@t'), e2 = await user('e', 'q5@t'); e.do('ranked'); e2.do('ranked'); clock.advance(60000);
   assert.deepEqual([lobby.queue.length, e2.p.room], [1, null]);
   e2.do('unranked'); clock.advance(5000); assert.equal(lobby.queue.length, 0);
+});
+const row = (o) => sum(o);
+const playOut = (us, clock, a = us[0]) => { for (let i = 0; i < 200 && a.room.phase === 'play'; i++) { move(us); if (a.room.match.phase === 'roundEnd') clock.advance(T.nextRound); } };
+test('الإحصاءات: لكل نوع لعب أرقامه، والمباراة لا تُحسب مرتين', async () => {
+  const { user, clock, lobby } = world(), a = await user('س1', 's1@t'), b = await user('س2', 's2@t'), guest = await user('ضيف');
+  a.do('create', { mode: '2' }); b.do('join', { code: a.room.code }); a.do('start'); assert.equal(a.room.kind, 'room'); playOut([a, b], clock);
+  await until(() => a.of('me').me.stats.room && b.of('me').me.stats.room);
+  const st = a.room.match, x = a.of('me').me.stats.room, y = b.of('me').me.stats.room;
+  assert.deepEqual([x, y], [tally(st, 0), tally(st, 1)]); assert.equal(x.rounds, 3); assert.equal(x.payag, 4 * x.wins + x.draws);
+  assert.equal(await lobby.db.tally(a.room.mid, [{ uid: a.p.user.id, kind: 'room', ...x }]), false);
+  assert.equal(a.of('me').me.payag, 0); // رصيد التصنيف العالمي من مباريات التصنيف وحدها
+  a.do('leave'); b.do('leave');
+  a.do('create', { mode: '2', open: true }); guest.do('join', { code: a.room.code }); a.do('start'); assert.equal(guest.room.kind, 'public'); playOut([a, guest], clock);
+  await until(() => a.of('me').me.stats.public); assert.equal(a.of('me').me.stats.room.matches, 1); assert.equal(guest.of('me'), undefined);
+  a.do('leave'); a.do('create', { mode: '2' }); a.do('bot', { seat: 1, level: 1 }); a.do('start'); assert.equal(a.room.kind, 'bots');
+  a.do('leave'); await new Promise((r) => setTimeout(r, 60)); assert.equal((await lobby.db.me(a.p.user.id)).stats.bots, undefined); // ترك روبوت ليس خسارة
+});
+test('الإحصاءات: من يغادر مباراة وفيها غيره يخسرها، ومن يبقى يكملها', async () => {
+  const { user, clock } = world(), a = await user('غ1', 'w1@t'), b = await user('غ2', 'w2@t'), c = await user('غ3', 'w3@t');
+  a.do('create', { mode: '3' }); b.do('join', { code: a.room.code }); c.do('join', { code: a.room.code }); a.do('start'); move([a]);
+  b.do('leave'); await until(() => b.of('me').me.stats.room); assert.deepEqual([b.of('me').me.stats.room.losses, b.of('me').me.stats.room.rounds], [1, 0]);
+  for (let i = 0; i < 400 && a.room.phase === 'play'; i++) { move([a, c]); clock.advance(700); if (a.room.match.phase === 'roundEnd') clock.advance(T.nextRound); }
+  await until(() => a.of('me').me.stats.room && c.of('me').me.stats.room); assert.equal(a.of('me').me.stats.room.matches, 1);
+});
+test('أرقام اللعب على الجهاز: تُرسل مجاميع، وإعادتها لا تضاعفها، والتصنيف لا يُقبل من الجهاز', async () => {
+  const { user } = world(), a = await user('ج', 'dev@t'), bots = row({ matches: 3, wins: 2, losses: 1, rounds: 9, rounds_won: 5, payag: 8 });
+  for (const n of [1, 2]) { await a.do('sync', { device: 'Phone001', n, stats: { bots, ranked: bots } }); assert.equal(a.of('me').synced, n); assert.deepEqual(a.of('me').me.stats, { bots }); }
+  await a.do('sync', { device: 'Phone002', n: 3, stats: { bots, device: bots } }); assert.deepEqual([a.of('me').me.stats.bots.wins, a.of('me').me.stats.device.wins, a.of('me').me.payag], [4, 2, 0]);
+  for (const bad of [{ bots: { wins: -1 } }, { bots: { wins: 1.5 } }, { bots: { wins: 1e9 } }]) { await a.do('sync', { device: 'Phone001', n: 9, stats: bad }); assert.equal(a.of('error').code, 'bad'); }
+  await a.do('sync', { device: "x'; drop", n: 9, stats: { bots } }); assert.notEqual(a.of('me').synced, 9);
+  const b = await user('بلا'); await b.do('sync', { device: 'Phone001', n: 1, stats: { bots } }); assert.equal(b.of('error').code, 'login');
 });
 test('لوحة الصدارة العالمية مرتبة بـ Payag ولا تكشف المعرّف الداخلي', async () => {
   const { user } = world(), a = await user('م', 'r1@t'); await a.do('top');
@@ -152,8 +186,15 @@ test('الدوري أونلاين: مباراتان معاً، ثم النهائ
   }
   assert.equal(a.room.phase, 'over'); assert.equal(max, 2); assert.ok(sawFinalWatcher);
   const L = a.room.league; assert.ok(L.matches.every((m) => m.score) && L.final.score);
-  await new Promise((r) => setTimeout(r, 100));
-  const medals = (await sb.pg.query('select sum(namdar + pahlawan)::int as n from public.xoyz_players')).rows[0].n; assert.ok(medals >= 0);
+  const played = (i) => [...L.matches, ...L.playoffs, L.final].filter((m) => m.p.includes(i)), league = (u) => u.of('me').me.stats.league;
+  await until(() => us.every((u, i) => league(u)?.matches === played(i).length));
+  const a2 = League.awards(L), { rows } = League.table(L);
+  await until(() => us.every((u, i) => league(u).namdar === +a2.namdar.includes(i) && league(u).pahlawan === +a2.pahlawan.includes(i)));
+  us.forEach((u, i) => { // المجموعات وحدها تمنح Payag، والأهداف والمباريات كلها محسوبة
+    assert.equal(league(u).payag, rows.find((r) => r.id === i).payag);
+    assert.equal(league(u).goals, played(i).reduce((n, m) => n + m.score[m.p.indexOf(i)], 0));
+    assert.deepEqual(Object.keys(u.of('me').me.stats), ['league']);
+  });
   us.forEach((u) => u.do('rematch', { yes: true })); assert.equal(a.room.phase, 'play'); assert.equal(a.room.league.matches.filter((m) => m.score).length, 0);
   us[1].do('leave'); assert.match(a.room.league.players[1].name, /روبوت/); us[0].do('leave'); us[2].do('leave');
   assert.equal(clock.q.size, 0);

@@ -33,7 +33,7 @@ const video = `${mkdtempSync(join(tmpdir(), 'xoyz-'))}/qr.y4m`; // كاميرا 
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`] });
 const errors = [];
 const device = async (w, h, opts = {}) => {
-  const c = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block', bypassCSP: !!process.env.CF, ...opts });
+  const c = await browser.newContext({ viewport: { width: w, height: h }, locale: 'ar', serviceWorkers: 'block', bypassCSP: !!process.env.CF, ...opts });
   const p = await c.newPage(); p.setDefaultTimeout(8000);
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => m.type() === 'error' && !errors.expect?.test(m.text()) && !(c.offline && /ERR_(INTERNET_DISCONNECTED|FAILED)/.test(m.text())) && errors.push(m.text()));
@@ -102,7 +102,10 @@ const parts = {
     }
     await p.locator('.podium').waitFor(); await shot(p, 'result');
     await act(p, 'home'); await act(p, 'ranks'); await p.locator('[data-a=tab][data-v=local]').click(); assert.equal(await p.locator('.ranks li').count(), 2); await shot(p, 'ranks');
-    assert.equal(await p.evaluate(() => JSON.parse(localStorage.xoyz_profile).matches), 1);
+    const [mine] = await p.evaluate(() => Object.values(JSON.parse(localStorage.xoyz_stats))); // خصم بشري على نفس الجهاز
+    assert.deepEqual([Object.keys(mine.kinds), mine.kinds.device.matches, mine.kinds.device.rounds], [['device'], 1, 3]);
+    await act(p, 'home'); await act(p, 'profile'); await p.locator('.plays summary').click(); await shot(p, 'profile-guest');
+    assert.equal(await p.locator('.plays details').count(), 1); assert.equal(await p.locator('.plays .none').count(), 6);
   },
   async 'الدوري كاملاً حتى الأوسمة'() {
     const p = await device(390, 844);
@@ -111,7 +114,7 @@ const parts = {
     for (let i = 0; i < 20 && !(await p.locator('.champ').count()); i++) { await act(p, 'sim-league'); if (i === 4) await shot(p, 'league'); }
     assert.equal(await p.locator('.fixtures li.done').count() >= 13, true);
     await shot(p, 'league-end');
-    assert.deepEqual(await p.evaluate(() => { const x = JSON.parse(localStorage.xoyz_profile); return [x.payag, x.matches]; }), [0, 0]); // لا «هذا أنا» = لا تغيير
+    assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.xoyz_stats)[''].kinds), {}); // لا «هذا أنا» = لا تغيير
   },
   async 'أونلاين: هاتفان في غرفة خاصة حتى النتيجة وإعادة المباراة'() {
     const a = await device(390, 844), b = await device(360, 640);
@@ -128,8 +131,9 @@ const parts = {
     await finish([a, b], a.locator('.podium'));
     await a.locator('.podium').waitFor(); await b.locator('.podium').waitFor(); await shot(b, 'online-result');
     await act(a, 'rematch'); await act(b, 'rematch'); await a.locator('.board').waitFor(); await b.locator('.board').waitFor();
-    assert.equal(await a.evaluate(() => JSON.parse(localStorage.xoyz_profile).matches), 1);
+    assert.equal(await a.evaluate(() => JSON.parse(localStorage.xoyz_stats)[''].kinds.room.matches), 1);
     await act(b, 'menu'); await act(b, 'leave'); await b.locator('[data-a=yes]').click(); await b.locator('.home').waitFor();
+    assert.deepEqual(await b.evaluate(() => { const k = JSON.parse(localStorage.xoyz_stats)[''].kinds; return [Object.keys(k), k.room.matches, k.room.losses >= 1]; }), [['room'], 2, true]); // المغادرة خسارة
     await a.locator('.card .name', { hasText: 'روبوت' }).waitFor();
     // مغادرة ثم إنشاء غرفة فوراً: الاتصال القديم لا يُسقط الجديد
     await act(b, 'league'); await act(b, 'league-room'); await b.locator('.code').waitFor(); await b.waitForTimeout(700); assert.equal(await b.locator('.code').count(), 1);
@@ -210,6 +214,37 @@ const parts = {
     await p.reload(); assert.equal(await p.evaluate(() => document.documentElement.dataset.look), 'dark');
     assert.ok(await p.locator('.hboard img[src*="/liv."]').count());
   },
+  async 'اللغات: كل لاعب بلغته في الغرفة نفسها، والأرقام تنتقل إلى الحساب'() {
+    const a = await device(390, 844, { locale: 'en-US' }), b = await device(390, 844, { locale: 'fa-IR' });
+    for (const p of [a, b]) await p.addInitScript(() => { const wait = setTimeout; window.setTimeout = (f, ms, ...x) => wait(f, ms > 700 ? ms : ms / 10, ...x); }); // روبوت أسرع
+    const bare = (p, re) => p.evaluate((re) => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) if (new RegExp(re).test(w.currentNode.data) && !w.currentNode.parentElement.closest('script,[data-a=lang],.name,.seat,.podium,.status')) out.push(w.currentNode.data); return out; }, re);
+    const clean = async (p) => { const en = p === a; assert.deepEqual(await bare(p, en ? '[\u0600-\u06FF]' : '[يىكةأإؤ٠-٩۰-۹]'), []); assert.ok(await p.evaluate(() => document.getElementById('app').scrollWidth <= innerWidth)); };
+    for (const p of [a, b]) {
+      const n = p === a ? 'en' : 'fa';
+      await p.goto(base + '/play/'); assert.deepEqual(await p.evaluate(() => [document.documentElement.lang, document.documentElement.dir]), p === a ? ['en', 'ltr'] : ['fa', 'rtl']);
+      await shot(p, n + '-home'); await clean(p);
+      for (const [open, name] of [['rules', 'rules'], ['settings', 'settings'], ['install', 'install'], ['league', 'league-choice']]) { await act(p, open); if (name !== 'install' && name !== 'league-choice') await shot(p, `${n}-${name}`); await clean(p); await act(p, 'close'); }
+      await act(p, 'ranks'); await clean(p); await act(p, 'home');
+      await act(p, 'local'); for (const v of ['clubs', 'nations', 'people']) { await p.locator(`[data-a=theme][data-v=${v}]`).click(); await clean(p); } await shot(p, n + '-setup');
+      await act(p, 'start-local'); for (let k = 0; k < 900 && !(await p.locator('.podium').count()); k++) { await p.evaluate(() => (document.querySelector('.sheet:not([hidden]) [data-a=next-round]') ?? document.querySelector('.board.ready .cell[data-s=""]'))?.click()); await p.waitForTimeout(30); if (k === 14) { await shot(p, n + '-game'); await clean(p); } }
+      await shot(p, n + '-result'); await clean(p); await act(p, 'home');
+    }
+    // ما لعبه بلا حساب ينتقل إلى الحساب الجديد، ثم يظهر على جهاز آخر
+    await act(a, 'friends'); await a.fill('#lname', 'Sam 1'); await a.fill('#lpass', 'pass-123'); await shot(a, 'en-login'); await clean(a); await a.locator('[data-f=login] .btn.main').click(); await a.locator('#ftag').waitFor(); await clean(a);
+    await act(a, 'home'); await act(a, 'profile'); await a.locator('.plays summary').first().click(); await shot(a, 'en-profile'); await clean(a);
+    await act(b, 'online'); await b.fill('#oname', 'مهسا'); await shot(b, 'fa-online'); await clean(b); await act(b, 'create'); await b.locator('.code b').waitFor(); await b.locator('[data-a=rmode][data-v="3"]').click(); await b.locator('#r2').selectOption('1'); await shot(b, 'fa-lobby'); await clean(b);
+    const code = (await b.locator('.code b').textContent()).trim();
+    await act(a, 'home'); await a.goto(`${base}/play/?room=${code}`); await a.locator('.code').waitFor(); await a.getByText('Bot 3').waitFor(); await b.getByText('ربات 3').waitFor();
+    await act(b, 'start-room'); await finish([a, b], a.locator('.podium'), async () => { if (Math.random() < 0.02) { await clean(b); } }); await b.locator('.podium').waitFor(); await shot(b, 'fa-online-result'); await clean(b);
+    await act(a, 'leave'); await act(b, 'leave');
+    await a.waitForFunction(() => JSON.parse(localStorage.xoyz_me).stats?.room?.matches === 1); // حسبها الخادم
+    assert.equal(await b.evaluate(() => JSON.parse(localStorage.xoyz_stats)[''].kinds.room.matches), 1); // وحسبها الجهاز لمن بلا حساب
+    const c = await device(390, 844); await c.goto(base + '/play/'); await act(c, 'friends'); await c.locator('[data-a=login-tab][data-v=old]').click(); await c.fill('#lname', 'sam 1'); await c.fill('#lpass', 'pass-123'); await c.locator('[data-f=login] .btn.main').click(); await c.locator('#ftag').waitFor();
+    await act(c, 'home'); await act(c, 'profile'); assert.deepEqual(await c.locator('.plays details').evaluateAll((l) => l.map((e) => e.dataset.k)), ['room', 'bots']); await shot(c, 'ar-profile');
+    // تغيير اللغة وسط مباراة لا يقطعها
+    await act(b, 'local'); await act(b, 'start-local'); await b.locator('.cell').nth(12).click(); await act(b, 'menu'); await act(b, 'settings'); await b.locator('[data-a=lang][data-v=en]').click(); await act(b, 'close');
+    assert.equal(await b.locator('.cell').nth(12).getAttribute('data-s'), 'X'); await b.getByText('Bot 2').waitFor(); await b.reload(); assert.equal(await b.evaluate(() => document.documentElement.lang), 'en');
+  },
   async 'الدوري أونلاين: لاعبان وروبوتان حتى التتويج'() {
     const a = await device(390, 844), b = await device(390, 844);
     await a.goto(base + '/play/'); await act(a, 'league'); await a.fill('#oname', 'علي'); await shot(a, 'league-choice'); await a.locator('[data-a=league-room][data-v=league]').click(); await a.locator('.seat').nth(3).waitFor();
@@ -233,6 +268,12 @@ const parts = {
   },
   async 'صفحة الموقع بلا تمرير جانبي'() {
     const p = await device(1366, 768);
+    for (const [path, l] of [['/en/', 'en'], ['/fa/', 'fa']]) {
+      await p.goto(base + path); if (out) { await p.setViewportSize({ width: 390, height: 844 }); await p.screenshot({ path: `${out}/site-${l}.png`, fullPage: true }); await p.setViewportSize({ width: 1366, height: 768 }); await shot(p, `site-${l}-desktop`); }
+      for (const w of [360, 700, 1366]) { await p.setViewportSize({ width: w, height: 760 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), l + ' عرض ' + w); }
+      await p.goto(`${base}${path}privacy.html`); assert.equal(await p.locator('.langs a').count(), 3);
+    }
+    const f = await device(390, 844, { locale: 'fa-IR' }); await f.goto(base + '/'); await f.waitForURL('**/fa/'); await f.locator('[data-lang=en]').click(); await f.waitForURL('**/en/'); await f.locator('.pitch .btn').click(); await f.locator('.home').waitFor(); assert.equal(await f.evaluate(() => document.documentElement.lang), 'en');
     await p.goto(base + '/'); await shot(p, 'site-desktop');
     if (out) await p.screenshot({ path: `${out}/site-full.png`, fullPage: true });
     for (const w of [360, 700, 1366]) { await p.setViewportSize({ width: w, height: 760 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'عرض ' + w); }

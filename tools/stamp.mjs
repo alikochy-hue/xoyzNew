@@ -1,6 +1,7 @@
 // يكتب sw.js بقائمة الملفات وبصمة محتواها. شغّله بعد أي تعديل: npm run stamp
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { write as writeSite } from './site.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DIR = fileURLToPath(new URL('../public/play/', import.meta.url));
@@ -37,4 +38,4 @@ self.addEventListener('fetch', (e) => {
 `;
 }
 export const TARGET = DIR + 'sw.js';
-if (import.meta.url === pathToFileURL(process.argv[1]).href) { writeFileSync(TARGET, build()); console.log('تم تحديث sw.js'); }
+if (import.meta.url === pathToFileURL(process.argv[1]).href) { writeSite(); writeFileSync(TARGET, build()); console.log('تم تحديث sw.js'); }
