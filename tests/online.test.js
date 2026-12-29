@@ -109,7 +109,8 @@ test('مباراة تصنيف كاملة تُحفظ مرة واحدة وتحدّ
 });
 for (const [how, run] of Object.entries({
   'المغادرة': (a) => a.do('leave'),
-  'الانقطاع 30 ثانية': (a, clock) => { a.drop(); clock.advance(T.playGrace); },
+  'الانقطاع أطول من المهلة': (a, clock) => { a.drop(); clock.advance(T.rankedGrace); },
+  'الخروج دون عودة': (a, clock) => { a.do('out'); clock.advance(T.rankedGrace); },
 }))
   test(`التصنيف: ${how} = خسارة`, async () => {
     const { user, clock } = world(), k = Math.random(), a = await user('م', k + 'x@t'), b = await user('ن', k + 'y@t');

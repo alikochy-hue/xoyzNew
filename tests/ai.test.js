@@ -42,3 +42,17 @@ test('أبطأ حركة للممتاز أقل من ثانية', () => {
   }
   console.log(`أبطأ حركة: ${max.toFixed(0)}ms`); assert.ok(max < 1000);
 });
+
+test('الكلاسيكي 3×3: الممتاز لا يخسر أبداً، والمستويات تتدرج', () => {
+  const lost = (lvl) => {
+    const rng = seeded(5); let n = 0;
+    for (let g = 0; g < 150; g++) {
+      let s = createMatch(MODES['x3']); const me = g % 2;
+      while (s.phase === 'play') s = place(s, chooseMove(s, s.turn === me ? lvl : 3, rng)).state;
+      n += s.totals[1 - me];
+    }
+    return n;
+  };
+  const n = [1, 2, 3, 4].map(lost);
+  assert.equal(n[3], 0); assert.ok(n[0] > n[1] && n[1] > n[2] && n[2] > 0, n.join());
+});

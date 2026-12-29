@@ -11,6 +11,7 @@ export const MODES = {
   '4b': { players: 4, size: 6, rounds: 4, teams: false },
   '4t': { players: 4, size: 5, rounds: 4, teams: true },
   '4tb': { players: 4, size: 6, rounds: 4, teams: true },
+  'x3': { players: 2, size: 3, rounds: 3, teams: false, classic: true }, // أول ثلاثي يفوز بالجولة، والمجموع عدد الجولات
 };
 // suddenDeath: عند التعادل في الصدارة تُضاف جولة حتى يُحسم الفائز.
 export const LEAGUE_MODES = {
@@ -76,7 +77,8 @@ export function place(state, cell) {
   const p = state.turn, { size, players } = state.cfg;
   const board = state.board.slice();
   board[cell] = p;
-  const res = scoreMove(board, size, cell, p);
+  const res = scoreMove(board, size, cell, p), { classic } = state.cfg;
+  if (classic) res.points = res.lines.length ? 1 : 0;
   const next = {
     ...state, board, last: cell,
     roundScores: add(state.roundScores, p, res.points),
@@ -86,7 +88,7 @@ export function place(state, cell) {
     scored: [...new Set([...state.scored, ...res.lines.flatMap((l) => l.cells)])],
     turn: (p + 1) % players,
   };
-  if (!board.includes(null)) {
+  if (!board.includes(null) || (classic && res.points)) {
     next.phase = isOver(next) ? 'matchEnd' : 'roundEnd';
     const top = roundWinners(next.roundScores, state.cfg.teams);
     next.won = (state.won ?? zeros(players)).map((v, k) => v + top.includes(k));
@@ -103,6 +105,7 @@ function roundWinners(scores, teams) {
 }
 
 function isOver(state) {
+  if (state.cfg.classic && Math.abs(state.totals[0] - state.totals[1]) > state.cfg.rounds - state.round - 1) return true; // حُسمت قبل آخر جولة
   if (state.round + 1 < state.cfg.rounds) return false;
   if (!state.cfg.suddenDeath) return true;
   const top = Math.max(...state.totals);

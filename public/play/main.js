@@ -22,10 +22,12 @@ const toastEl = document.getElementById('toast');
 const KINDS = [
   { name: 'لاعبان', opts: ['2'] }, { name: '3 لاعبين', opts: ['3', '3b'] }, { name: '4 لاعبين', opts: ['4', '4b'] },
   { name: 'فريقان', opts: ['4t', '4tb'] }, { name: 'دوري', opts: ['league3', 'league'] },
+  { name: 'نظام الكلاسيكي الثنائي', opts: ['x3'] },
 ];
 const isLeague = (m) => m.startsWith('league');
 const optName = (m) => (isLeague(m) ? tr(m === 'league' ? '4 لاعبين' : '3 لاعبين') : tr('لوحة {0}×{0}', MODES[m].size));
 const modeInfo = (m) => (m === 'league3' ? tr('6 مباريات ذهاباً وإياباً، ثم نهائي من جولتين بين الأول والثاني.') : m === 'league' ? tr('12 مباراة ذهاباً وإياباً، ثم نهائي من جولتين بين الأول والثاني.')
+  : MODES[m].classic ? tr('اللعبة القديمة على لوحة 3×3: من يضع 3 قطع على خط واحد يفوز بالجولة. 3 جولات.')
   : tr('{0} جولات على لوحة {1}×{1}.', MODES[m].rounds, MODES[m].size) + (MODES[m].teams ? ' ' + tr('اللاعبان 1 و3 ضد 2 و4.') : ''));
 const modeName = (m) => [tr(KINDS.find((k) => k.opts.includes(m)).name), optName(m)].join(tr('، '));
 const seatCount = (m) => (m === 'league3' ? 3 : m === 'league' ? 4 : MODES[m].players);
@@ -33,6 +35,7 @@ const AUTO = /^(لاعب|روبوت) \d$/;
 
 let view = null, session = null, ctx = null;   // ctx: معلومات المباراة المحلية { kind, me }
 let L = null;                                   // الدوري الجاري
+let held = null, opened = false, want = null;  // held: مباراة أونلاين خرج منها ومقعده محفوظ. want: ما اختاره بشأنها ولم يصل الخادم بعد
 let net = null, remote = null, status = 'idle', pendingCode = null;
 const muted = new Set();
 let me = null, friends = null, top = null, queued = null, rankTab = 'world'; // الحساب العالمي
@@ -115,10 +118,46 @@ function welcome() {
 const siteLink = () => (site ? `<a class="btn main" href="${site}/play/" target="_blank" rel="noopener">${tr('افتح موقع اللعبة')}</a><p class="hint" dir="ltr">${site.replace('https://', '')}</p>` : '');
 const installed = () => matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
 
+// ---------- مباراة لم تكتمل ----------
+// من خرج أو انقطع يجد مباراته كما تركها: يكملها أو يلغيها.
+const brief = (seats, mode) => [mode, seats.map((s) => who(s.name)).join(tr('، '))].join(': ');
+const savedLocal = () => { const g = store.game.load(); return g?.kind === 'local' ? g : null; };
+function waiting() {
+  if (held) return { go: 'held-go', no: 'held-ask', text: brief(held.seats, held.ranked ? tr('مباراة تصنيف') : modeName(held.mode)) };
+  const g = savedLocal();
+  return g && { go: 'continue', no: 'saved-ask', text: brief(g.seats, g.cfg.classic ? tr('نظام الكلاسيكي الثنائي') : tr('على هذا الجهاز')) };
+}
+const others = (m) => m?.phase === 'play' && m.match && m.match.phase !== 'matchEnd' && m.you >= 0 && m.seats.some((s, i) => s.id && i !== m.you);
+function heldDialog() {
+  const w = waiting();
+  if (!w) return;
+  const online = !!held, note = !online ? tr('الإلغاء يحذف هذه المباراة.') : others(held) ? tr('الإلغاء يُحسب عليك خسارة، ويكمل روبوت مكانك.') : tr('الإلغاء يُخرجك منها نهائياً.');
+  dialog(`<h2>${tr('لديك مباراة لم تكتمل')}</h2><p>${w.text}</p><p class="hint">${tr('كل شيء فيها محفوظ كما تركته.')} ${note}</p><div class="row col"><button class="btn main big" data-a="${w.go}">${tr('إكمال المباراة')}</button><button class="btn" data-a="${online ? 'held-drop' : 'saved-drop'}">${tr('إلغاء المباراة')}</button></div>`);
+}
+const live = (on) => { if (!!store.prefs().live !== on) store.savePrefs({ live: on }); }; // له مقعد في مباراة جارية: يُسأل عنها عند الفتح التالي
+function onHeld(m) {
+  const first = !opened, was = want;
+  opened = true; want = null;
+  if (was === 'drop') return;
+  toastEl.hidden = true;
+  if (!m.game) {
+    live(false);
+    if (was === 'go') toast(tr('انتهت المباراة'));
+    if (held) { held = null; if (screen === 'home') home(); }
+    return;
+  }
+  const known = !!held && !first;
+  held = m.game; live(true);
+  if (was === 'go') return; // طلب الإكمال في الطريق
+  pendingCode = null; queued = null; clearLink();
+  if (['home', 'invited', 'queue'].includes(screen)) home();
+  if ((!known || m.busy) && !session) heldDialog();
+}
+
 // ---------- الرئيسية ----------
 function home() {
   session?.destroy(); session = null;
-  const a = mine(), p = a ?? store.profile(), all = sum(...Object.values(myStats())), g = store.game.load(), l = store.league.load();
+  const a = mine(), p = a ?? store.profile(), all = sum(...Object.values(myStats())), l = store.league.load(), wait = waiting();
   // لوحة حقيقية من وسط مباراة: رباعي للاعب الأول يوشك أن يصبح خماسياً.
   const demo = 'X.O.Y.X.OZ..X.OY..X.O.Z.', ems = heroEms();
   show('home', `
@@ -133,8 +172,8 @@ function home() {
     <div class="hboard"><div class="board" style="--n:5" aria-hidden="true">${[...demo.padEnd(25, '.')].map((c, i) => { const k = SYMBOLS.indexOf(c); return `<div class="cell${c === 'X' ? ' scored' : ''}" data-s="${k < 0 ? '' : c}" style="--i:${i}">${k < 0 ? '' : piece(ems[k], c) + mark(ems[k], c)}</div>`; }).join('')}</div></div>
   </div>
   <div class="menu">
-    ${g?.kind === 'local' ? `<button class="btn main" data-a="continue">${tr('متابعة المباراة المحفوظة')}</button>` : ''}
-    <button class="btn ${g?.kind === 'local' ? '' : 'main'}" data-a="online">${icon('users')} ${tr('العب مع أصدقائك أونلاين')}</button>
+    ${wait ? `<section class="nextm held"><b>${tr('لديك مباراة لم تكتمل')}</b><small>${wait.text}</small><div class="row"><button class="btn main" data-a="${wait.go}">${tr('إكمال المباراة')}</button><button class="btn" data-a="${wait.no}">${tr('إلغاء المباراة')}</button></div></section>` : ''}
+    <button class="btn ${wait ? '' : 'main'}" data-a="online">${icon('users')} ${tr('العب مع أصدقائك أونلاين')}</button>
     <div class="row"><button class="btn" data-a="local">${tr('على هذا الجهاز')}</button>
     <button class="btn" data-a="league">${l ? tr('متابعة الدوري') : tr('دوري البطولة')}</button></div>
     <nav class="links">
@@ -156,7 +195,8 @@ const rules = () => `<h2>${tr('طريقة اللعب')}</h2>
 <li>${tr('إطالة الخط تضيف قيمته الجديدة فوق ما سجلته: الثلاثي 2، فإن صار رباعياً +4 والمجموع 6، فإن صار خماسياً +7 والمجموع 13.')}</li>
 <li>${tr('حركة تُكمل أكثر من خط تجمع قيمها كلها.')}</li>
 <li>${tr('الجولة تنتهي بامتلاء اللوحة، والفوز لأعلى مجموع في كل الجولات.')}</li>
-<li>${tr('الفوز بالمباراة 4 Payag، والتعادل 1، والخسارة 0.')}</li></ol>
+<li>${tr('الفوز بالمباراة 4 Payag، والتعادل 1، والخسارة 0.')}</li>
+<li><b>${tr('نظام الكلاسيكي الثنائي')}</b>: ${modeInfo('x3')}</li></ol>
 <div class="values">${[[3, 2, 'X'], [4, 4, 'O'], [5, 7, 'Y'], [6, 10, 'Z']].map(([n, v, s]) => `<div><span>${glyph(s).repeat(n)}</span><b>+${v}</b></div>`).join('')}</div>
 <div class="row"><button class="btn main" data-a="close">${tr('فهمت')}</button></div>`;
 
@@ -184,7 +224,7 @@ const statGrid = (s) => `<dl class="pstats">${[['Payag', s.payag], ['مباري�
   .map(([k, v]) => `<div><dt>${tr(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
 const PLAY_NAMES = {
   ranked: 'التصنيف العالمي', public: 'خصم عشوائي وغرف عامة', room: 'غرف الأصدقاء', league: 'دوري أونلاين',
-  bots: 'ضد الروبوت', device: 'مع أشخاص على جهاز واحد', dleague: 'دوري على الجهاز', old: 'نتائج قبل هذا التفصيل',
+  classic: 'نظام الكلاسيكي الثنائي', bots: 'ضد الروبوت', device: 'مع أشخاص على جهاز واحد', dleague: 'دوري على الجهاز', old: 'نتائج قبل هذا التفصيل',
 };
 function profileScreen() {
   const a = mine(), stats = myStats(), open = [...document.querySelectorAll('.plays details[open]')].map((e) => e.dataset.k);
@@ -199,7 +239,7 @@ function profileScreen() {
   <h2>${tr('المجموع')}</h2>${statGrid(all)}
   <h2>${tr('الأوسمة')}</h2><div class="medals">${medal('star', 'نامدار', 'أكثر ربطات خماسية', all.namdar)}${medal('bolt', 'پهلوان', 'أعلى مجموع أهداف', all.pahlawan)}</div>
   <h2>${tr('حسب نوع اللعب')}</h2>
-  <div class="plays"><h3>${tr('أونلاين')}</h3>${['ranked', 'public', 'room', 'league'].map(row).join('')}<h3>${tr('على الجهاز نفسه')}</h3>${['bots', 'device', 'dleague', 'old'].map(row).join('')}</div>
+  <div class="plays">${row('classic')}<h3>${tr('أونلاين')}</h3>${['ranked', 'public', 'room', 'league'].map(row).join('')}<h3>${tr('على الجهاز نفسه')}</h3>${['bots', 'device', 'dleague', 'old'].map(row).join('')}</div>
   ${me && account.hasPassword() ? `<h2>${tr('حماية الحساب')}</h2>${me.recovery ? '' : `<p>${tr('ليس لحسابك رمز استرجاع. أنشئه الآن لتعود إلى حسابك إن نسيت كلمة السر.')}</p>`}<div class="row"><button class="btn${me.recovery ? '' : ' main'}" data-a="new-recovery">${tr('رمز الاسترجاع')}</button><button class="btn" data-a="password">${tr('تغيير كلمة السر')}</button></div>` : ''}
   ${me ? `<div class="row"><button class="btn quiet" data-a="signout">${tr('تسجيل الخروج')}</button><button class="btn quiet" data-a="delete-account">${tr('حذف الحساب')}</button></div>` : ''}</div>`);
 }
@@ -385,7 +425,8 @@ function drawSetup() {
 // league: null بلا دوري، 'also' مع الدوري، 'only' الدوري وحده
 function modePicker(cur, act, league = null) {
   const kinds = KINDS.filter((k) => (isLeague(k.opts[0]) ? league : league !== 'only')), kind = kinds.find((k) => k.opts.includes(cur)), at = kind.opts.indexOf(cur);
-  return `<div class="modes">${kinds.length > 1 ? seg(tr('عدد اللاعبين'), kinds.map((k) => [act, k.opts[at] ?? k.opts[0], tr(k.name), k === kind])) : ''}
+  return `<div class="modes">${kinds.length > 1 ? seg(tr('عدد اللاعبين'), kinds.filter((k) => k.opts[0] !== 'x3').map((k) => [act, k.opts[at] ?? k.opts[0], tr(k.name), k === kind])) : ''}
+  ${league === 'only' ? '' : seg(tr('الوضع'), [[act, 'x3', tr('نظام الكلاسيكي الثنائي'), cur === 'x3']])}
   ${kind.opts.length > 1 ? seg(tr('الحجم'), kind.opts.map((m) => [act, m, optName(m), m === cur])) : ''}<p class="hint">${modeInfo(cur)}</p></div>`;
 }
 
@@ -421,8 +462,8 @@ function commitLocal() {
     settleLeague();
     return () => resultScreen(st, seats, { league: type });
   }
-  store.addScores(seats.flatMap((s, i) => (s.bot || !st.totals[i] ? [] : [{ name: s.name, score: st.totals[i] }])));
-  if (ctx.me !== null) note(seats.every((s, i) => i === ctx.me || s.bot) ? 'bots' : 'device', tally(st, ctx.me));
+  if (!session.cfg.classic) store.addScores(seats.flatMap((s, i) => (s.bot || !st.totals[i] ? [] : [{ name: s.name, score: st.totals[i] }])));
+  if (ctx.me !== null) note(session.cfg.classic ? 'classic' : seats.every((s, i) => i === ctx.me || s.bot) ? 'bots' : 'device', tally(st, ctx.me));
   return () => resultScreen(st, seats, {});
 }
 
@@ -433,7 +474,7 @@ function resultScreen(st, seats, { league, online, ranked, forfeit }) {
   <div class="win-art">${(r.draw && !r.teams ? r.mvp : r.winners).map(art).join('')}</div>
   <h1>${title}</h1>${forfeit === null || forfeit === undefined ? '' : `<p>${tr('انسحب {0}', who(seats[forfeit].name))}</p>`}${ranked ? `<p id="payag" class="gain">${payagLine()}</p>` : ''}
   ${r.teams ? `<div class="teams">${r.teams.map((t, k) => `<div class="team${!r.draw && teamOf(r.winners[0]) === k ? ' won' : ''}"><span>${art(k)}${art(k + 2)} ${tr('فريق {0}', 'AB'[k])}</span><b>${t}</b></div>`).join('')}</div>` : ''}
-  <ol class="podium">${r.ranking.map((x) => `<li class="m${x.rank} s${sym(x.seat)}"><i>${x.rank}</i>${art(x.seat)}<span>${who(seats[x.seat].name)}${r.mvp.includes(x.seat) && x.total ? `<em class="crown">${icon('crown')} MVP</em>` : ''}${league === 'group' ? `<em class="crown">${gain(payagFor(x.total, st.totals[1 - x.seat]))}</em>` : ''}</span><b>${x.total}<small>${tr('أهداف')}</small></b></li>`).join('')}</ol>
+  <ol class="podium">${r.ranking.map((x) => `<li class="m${x.rank} s${sym(x.seat)}"><i>${x.rank}</i>${art(x.seat)}<span>${who(seats[x.seat].name)}${r.mvp.includes(x.seat) && x.total && !st.cfg.classic ? `<em class="crown">${icon('crown')} MVP</em>` : ''}${league === 'group' ? `<em class="crown">${gain(payagFor(x.total, st.totals[1 - x.seat]))}</em>` : ''}</span><b>${x.total}<small>${st.cfg.classic ? tr('جولات') : tr('أهداف')}</small></b></li>`).join('')}</ol>
   <div class="row col">${league ? `<button class="btn main big" data-a="league-table">${tr('متابعة الدوري')}</button>`
     : ranked ? `<button class="btn main big" data-a="ranked">${tr('خصم جديد')}</button><button class="btn" data-a="leave">${tr('القائمة الرئيسية')}</button>`
     : online ? `<div id="rematch"></div><button class="btn" data-a="leave">${tr('مغادرة الغرفة')}</button>`
@@ -506,11 +547,12 @@ function connect() {
   status = 'connecting';
   // رسائل اتصال أُغلق للتو لا تخص الاتصال الجديد.
   let mine = null;
-  mine = new Net(store.profile().name || 'لاعب', (m) => { if (mine && mine === net) onNet(m); });
+  mine = new Net(store.profile().name || 'لاعب', (m) => { if (mine && mine === net) onNet(m); }, () => !opened || !!held || want === 'drop');
   net = mine;
   remote = new Remote(net);
 }
 function leaveOnline() {
+  live(false);
   net?.send({ t: 'leave' }); queued = null;
   if (me) remote.msg = null; // يبقى متصلاً لتصله دعوات أصدقائه
   else { setTimeout((n) => n?.close(), 150, net); net = null; remote = null; status = 'idle'; }
@@ -645,7 +687,8 @@ function onNet(m) {
   if (m.t === 'error' && sending) { sending = false; const b = app.querySelector('.say .btn.main'); if (b) b.disabled = false; }
   if (m.t === 'error' && signing) { signing = null; loginBusy(false); }
   if (m.t === 'error') return toast({ noroom: tr('لا توجد غرفة بهذا الرمز'), full: tr('الغرفة ممتلئة'), busy: tr('الخادم مزدحم، حاول لاحقاً'), taken: tr('اختاره لاعب آخر'), empty: tr('أكمل المقاعد بأصدقاء أو روبوتات أولاً'), crowded: tr('عدد اللاعبين أكبر من هذا الوضع'), slow: tr('محاولات كثيرة، انتظر دقيقة'), login: tr('سجّل الدخول أولاً'), nodb: tr('الحسابات غير مفعّلة على هذا الخادم'), notag: tr('لا يوجد لاعب بهذا المعرّف'), blocked: tr('لا يمكن مراسلة هذا اللاعب'), wait: tr('أرسلت 3 رسائل. انتظر حتى يرد عليك أو يقبل صداقتك'), dbfail: tr('تعذر الوصول إلى الحسابات، حاول بعد قليل'), notsaved: tr('لم تُحفظ نتيجة المباراة بسبب عطل في الخادم') }[m.code] ?? tr('حدث خطأ'));
-  if (m.t === 'left') { if (remote) remote.msg = null; clearLink(); if (m.kicked) toast(tr('أخرجك المضيف من الغرفة')); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
+  if (m.t === 'held') return onHeld(m);
+  if (m.t === 'left') { live(false); if (held) { held = null; if (screen === 'home') home(); } if (remote) remote.msg = null; clearLink(); if (m.kicked) toast(tr('أخرجك المضيف من الغرفة')); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
   if (m.t === 'chat') { if (!muted.has(m.from) && remote?.msg) { bubble(m); sfx('chat'); } return; }
   if (m.t === 'room') onRoom(m);
 }
@@ -654,7 +697,8 @@ function onRoom(m) {
   if (session) return; // يلعب محلياً الآن
   const prev = remote.msg;
   remote.set(m); remote.checked = true;
-  pendingCode = null; queued = null;
+  pendingCode = null; queued = null; held = null; want = null; opened = true;
+  live(m.phase === 'play' && m.seat >= 0);
   if (!prev) toastEl.hidden = true;
   if (!m.ranked && location.search !== '?room=' + m.code) history.replaceState(history.state, '', location.pathname + '?room=' + m.code);
   if (m.phase === 'lobby') return lobby();
@@ -872,7 +916,7 @@ const A = {
   em: (v) => { readSetup(); const [i, id] = v.split(':'); swapEm(+i, id); drawSetup(); },
   me: (v) => { readSetup(); setup.me = setup.me === +v ? null : +v; const n = store.profile().name; if (setup.me !== null && n && AUTO.test(setup.seats[setup.me].name)) setup.seats[setup.me].name = n; drawSetup(); },
   'start-local': () => { readSetup(); store.game.clear(); play({ cfg: MODES[setup.mode], seats: setup.seats.slice(0, MODES[setup.mode].players).map((s) => ({ ...s })), kind: 'local', me: setup.me }); },
-  continue: () => { const g = store.game.load(); if (!g) return home(); if (g.kind === 'league') L = store.league.load(); play({ ...g, saved: g }); },
+  continue: () => { closeDialog(); const g = store.game.load(); if (!g) return home(); if (g.kind === 'league') L = store.league.load(); play({ ...g, saved: g }); },
   again: () => { const { cfg, seats } = session; play({ cfg, seats, ...ctx }); },
   cell: (v) => (session ?? remote)?.place(+v),
   undo: () => session.undo(), pause: () => session.pause(), resume: () => session.resume(), 'next-round': () => session.nextRound(),
@@ -907,7 +951,7 @@ const A = {
 
   create: () => { const { roomMode } = store.prefs(); if (saveOnlineName()) createRoom(KINDS.some((k) => k.opts.includes(roomMode)) ? roomMode : '2'); },
   'no-invite': () => { pendingCode = null; clearLink(); onlineScreen(); },
-  'quick-menu': () => saveOnlineName() && dialog(`<h2>${tr('خصم عشوائي')}</h2><p>${tr('تبدأ المباراة حين يكتمل العدد.')}</p><div class="row col">${['2', '3', '4', '4t'].map((m) => `<button class="btn" data-a="quick" data-v="${m}">${tr(KINDS.find((k) => k.opts.includes(m)).name)}</button>`).join('')}<button class="btn quiet" data-a="close">${tr('إلغاء')}</button></div>`),
+  'quick-menu': () => saveOnlineName() && dialog(`<h2>${tr('خصم عشوائي')}</h2><p>${tr('تبدأ المباراة حين يكتمل العدد.')}</p><div class="row col">${['2', '3', '4', '4t', 'x3'].map((m) => `<button class="btn" data-a="quick" data-v="${m}">${tr(KINDS.find((k) => k.opts.includes(m)).name)}</button>`).join('')}<button class="btn quiet" data-a="close">${tr('إلغاء')}</button></div>`),
   quick: (v) => { closeDialog(); go({ t: 'quick', mode: v }); },
   'join-room': (v) => saveOnlineName() && go({ t: 'join', code: v }),
   scan: scanCode,
@@ -919,7 +963,7 @@ const A = {
   'invite-list': () => { net.send({ t: 'friends' }); const on = (friends ?? []).filter((f) => f.on); dialog(`<h2>${tr('ادعُ صديقاً')}</h2><div class="row col">${on.map((f) => `<button class="btn" data-a="invite" data-v="${esc(f.tag)}">${who(f.name)}</button>`).join('') || `<p>${tr('لا أصدقاء متصلون الآن.')}</p>`}<button class="btn main" data-a="close">${tr('إغلاق')}</button></div>`); },
   sit: (v) => net.send({ t: 'sit', seat: +v }), kick: (v) => net.send({ t: 'kick', seat: +v }),
   rmode: (v) => { store.savePrefs({ roomMode: v }); net.send({ t: 'mode', mode: v }); }, 'start-room': () => net.send({ t: 'start' }),
-  rematch: () => net.send({ t: 'rematch', yes: true }), 'back-in': () => net.send({ t: 'back' }),
+  rematch: () => net.send({ t: 'rematch', yes: true }), 'back-in': () => net.send({ t: 'back' }), 'go-on': () => net.send({ t: 'go-on' }),
   copy: () => copy(invite()),
   share: async () => { if (!navigator.share) return copy(invite()); try { await navigator.share({ title: 'X·O·Y·Z', text: inviteText(), url: invite() }); } catch (e) { if (e.name !== 'AbortError') copy(invite()); } },
   'share-game': async () => {
@@ -927,15 +971,35 @@ const A = {
     if (!navigator.share) return copy(url);
     try { await navigator.share({ title: 'X·O·Y·Z', text: tr('جرّب لعبة X·O·Y·Z والعب معي'), url }); } catch (e) { if (e.name !== 'AbortError') copy(url); }
   },
-  leave: async () => {
-    const others = (m) => m?.phase === 'play' && m.match?.phase !== 'matchEnd' && m.you >= 0 && m.seats.some((s, i) => s.id && i !== m.you);
-    let m = remote?.msg;
-    const say = [m?.ranked ? '' : tr('يكمل روبوت مكانك ولا يمكنك استعادة مقعدك.'), others(m) ? tr('تُحسب عليك خسارة.') : ''].filter(Boolean).join(' ');
-    if (m?.phase === 'play' && m.you >= 0 && !(await ask(tr('مغادرة المباراة؟'), say, tr('غادر')))) return;
-    m = remote?.msg;
+  // الخروج من مباراة جارية: يبقى المقعد محفوظاً، أو تُلغى نهائياً. ومن غير ذلك خروج مباشر.
+  leave: () => {
+    const m = remote?.msg;
+    if (m?.phase !== 'play' || m.seat < 0) return A.drop();
+    const keep = m.ranked ? tr('مباراة التصنيف لا تتوقف: عد خلال دقيقة ونصف وإلا تُحسب خسارة.') : m.public || m.open ? tr('مقعدك محفوظ. بعد نصف دقيقة يلعب روبوت مكانك حتى تعود.') : tr('تتوقف المباراة ويبقى كل شيء محفوظاً حتى تعود.');
+    dialog(`<h2>${tr('الخروج من المباراة')}</h2><p>${keep}</p>${others(m) ? `<p class="hint">${tr('الإلغاء يُحسب عليك خسارة، ويكمل روبوت مكانك.')}</p>` : ''}<div class="row col"><button class="btn main" data-a="out">${tr('اخرج وأكملها لاحقاً')}</button><button class="btn" data-a="drop">${tr('إلغاء المباراة')}</button><button class="btn quiet" data-a="close">${tr('متابعة اللعب')}</button></div>`);
+  },
+  out: () => {
+    held = remote.msg; remote.msg = null; closeDialog(); clearLink();
+    net.send({ t: 'out' });
+    if (!me) { setTimeout((n) => n?.close(), 150, net); net = null; remote = null; status = 'idle'; }
+    home();
+  },
+  drop: () => {
+    const m = remote?.msg;
     if (!me && m?.kind && others(m)) note(m.kind, tally(m.match, m.you, { quit: m.you }));
     closeDialog(); leaveOnline(); home();
   },
+  'held-ask': heldDialog, 'saved-ask': heldDialog,
+  'held-go': () => { closeDialog(); want = 'go'; connect(); net.send({ t: 'resume' }); toast(tr('جارٍ الاتصال...')); },
+  'held-drop': () => {
+    const m = held;
+    closeDialog();
+    if (!m) return home();
+    if (!me && m.kind && others(m)) note(m.kind, tally(m.match, m.you, { quit: m.you }));
+    connect(); if (!net.ready) want = 'drop';
+    net.send({ t: 'leave' }); held = null; live(false); home();
+  },
+  'saved-drop': () => { closeDialog(); store.game.clear(); home(); },
   install: async () => {
     if (installEvt) { installEvt.prompt(); installEvt = null; return; }
     const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
@@ -1034,6 +1098,8 @@ const code = codeIn(location.search + location.hash);
 if (onlineOk && code) pendingCode = code;
 function start() {
   home();
+  if (onlineOk && store.prefs().live) connect(); // يسأل الخادم عن مباراته، فيظهر خيار الإكمال أو الإلغاء
+  else if (!pendingCode && savedLocal()) heldDialog();
   if (pendingCode) { if (store.profile().name) go({ t: 'join', code: pendingCode }); else onlineScreen(); }
 }
 if (store.prefs().picked) start(); else langScreen();

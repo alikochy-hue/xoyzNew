@@ -94,3 +94,15 @@ test('الجولات المكسوبة: للأعلى في الجولة أو لف�
   assert.deepEqual(run('2', [2, 4]).won, [0, 1]); assert.deepEqual(run('3', [4, 4, 2]).won, [0, 0, 0]); assert.deepEqual(run('4t', [2, 6, 6, 0]).won, [1, 0, 1, 0]); assert.deepEqual(run('4t', [2, 6, 4, 0]).won, [0, 0, 0, 0]);
   const second = E.nextRound(run('2', [2, 4])); assert.deepEqual([second.won, E.restartRound({ ...second, won: [9, 9] }).won], [[0, 1], [0, 1]]);
 });
+
+test('الكلاسيكي 3×3: ثلاثي ينهي الجولة، والامتلاء تعادل، والحسم المبكر بعد فوزين', () => {
+  const run = (s, cells) => cells.reduce((x, c) => E.place(x, c).state, s), cfg = E.MODES['x3'];
+  const one = run(E.createMatch(cfg), [4, 0, 2, 1, 6]);
+  assert.deepEqual([one.phase, one.totals, one.won, [...one.scored].sort()], ['roundEnd', [1, 0], [1, 0], [2, 4, 6]]);
+  const draw = run(E.nextRound(one), [4, 0, 8, 2, 1, 7, 6, 3, 5]);
+  assert.deepEqual([draw.phase, draw.totals, draw.board.includes(null)], ['roundEnd', [1, 0], false]);
+  const two = run(E.nextRound(one), [3, 0, 4, 1, 8, 2]);
+  assert.deepEqual([two.phase, two.totals, E.results(two).winners], ['matchEnd', [2, 0], [0]]);
+  const both = run(E.createMatch(cfg), [0, 3, 2, 4, 6, 5]); assert.deepEqual(both.totals, [0, 1]);
+  const twin = run(E.createMatch(cfg), [0, 1, 2, 3, 6, 5, 8, 7, 4]); assert.deepEqual(twin.totals, [1, 0]); // خطان معاً جولة واحدة
+});

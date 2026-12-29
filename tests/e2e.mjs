@@ -14,7 +14,7 @@ const out = process.argv[2];
 Object.assign(T, { nextRound: 1500, hold: 900, wave: 1200 }); // مهل أقصر لتسريع الاختبار
 const sb = await fakeSupabase();
 // CF=1 يشغّل نفس السيناريوهات على خادم Cloudflare المحلي (wrangler dev)
-let base, stop;
+let base, stop, live;
 if (process.env.CF) {
   const port = 8700 + Math.floor(Math.random() * 200);
   base = `http://localhost:${port}`;
@@ -27,6 +27,7 @@ if (process.env.CF) {
   const { server, wss } = createServer({ aiDelay: 60, supabase: { url: sb.url, publicKey: PUBLIC, secret: SECRET } });
   await new Promise((r) => server.listen(0, r));
   base = `http://localhost:${server.address().port}`;
+  live = () => [...wss.clients];
   stop = () => { wss.clients.forEach((c) => c.terminate()); server.close(); };
 }
 const video = `${mkdtempSync(join(tmpdir(), 'xoyz-'))}/qr.y4m`; // كاميرا وهمية تعرض رمز QR
@@ -58,9 +59,9 @@ const finish = async (ps, stop, each) => {
 const parts = {
   async 'اللوحة والأزرار كاملة على كل المقاسات'() {
     const p = await device(390, 844);
-    for (const [mode, big] of [['2'], ['3'], ['4t', '4tb']]) {
+    for (const [mode, big] of [['x3'], ['2'], ['3'], ['4t', '4tb']]) {
       await p.setViewportSize({ width: 390, height: 844 });
-      await p.goto(base + '/play/'); await act(p, 'local');
+      await p.goto(base + '/play/'); if (mode !== 'x3') await p.locator('dialog [data-a=saved-drop]').click(); await act(p, 'local');
       for (const m of [mode, big]) if (m) await p.locator(`[data-a="mode"][data-v="${m}"]`).first().click(); await act(p, 'start-local');
       for (const c of [0, 1]) { await p.locator('.cell[data-s=""]').nth(c).click().catch(() => {}); await p.waitForTimeout(900); }
       for (const [w, h] of SIZES) {
@@ -96,7 +97,7 @@ const parts = {
     await act(p, 'undo'); assert.equal(await score(0), '6');
     await act(p, 'pause'); assert.ok(await p.locator('.cover').isVisible()); await shot(p, 'pause'); await act(p, 'resume');
     await act(p, 'menu'); await shot(p, 'menu'); await act(p, 'm-round'); await act(p, 'close'); assert.equal(await score(0), '6'); // إلغاء
-    await p.reload(); await act(p, 'continue'); assert.equal(await score(0), '6');
+    await p.reload(); await p.locator('dialog [data-a=continue]').waitFor(); await shot(p, 'saved'); await p.locator('dialog [data-a=continue]').click(); assert.equal(await score(0), '6');
     for (let r = 0; r < 3; r++) {
       for (let k = 0; k < 25; k++) { const c = p.locator('.cell[data-s=""]'); if (!(await c.count())) break; await c.first().click(); }
       if (r < 2) { await p.locator('.sheet').waitFor(); await p.waitForTimeout(900); await shot(p, 'round-end'); await act(p, 'next-round'); }
@@ -107,7 +108,38 @@ const parts = {
     const [mine] = await p.evaluate(() => Object.values(JSON.parse(localStorage.xoyz_stats))); // خصم بشري على نفس الجهاز
     assert.deepEqual([Object.keys(mine.kinds), mine.kinds.device.matches, mine.kinds.device.rounds], [['device'], 1, 3]);
     await act(p, 'home'); await act(p, 'profile'); await p.locator('.plays summary').click(); await shot(p, 'profile-guest');
-    assert.equal(await p.locator('.plays details').count(), 1); assert.equal(await p.locator('.plays .none').count(), 6);
+    assert.equal(await p.locator('.plays details').count(), 1); assert.equal(await p.locator('.plays .none').count(), 7);
+  },
+  async 'الكلاسيكي 3×3: جولات ونتيجة، ثم إلغاء مباراة محفوظة'() {
+    const p = await device(390, 844), put = (i) => p.locator('.cell').nth(i).click();
+    await p.goto(base + '/play/'); await act(p, 'local'); await p.locator('[data-a=mode][data-v=x3]').click(); await p.locator('#b1').selectOption('0'); assert.equal(await p.locator('.seat').count(), 2); await shot(p, 'classic-setup'); await act(p, 'start-local');
+    assert.equal(await p.locator('.cell').count(), 9); await put(4); await put(0); await shot(p, 'classic-game'); for (const c of [2, 1, 6]) await put(c);
+    await p.locator('.sheet').waitFor(); assert.equal(await p.locator('.cell.scored').count(), 3); await p.waitForTimeout(900); await shot(p, 'classic-round'); await act(p, 'next-round');
+    for (const c of [3, 0, 4, 1, 8, 2]) await put(c); // اللاعب الثاني يبدأ ويخسر: 2-0 تحسم المباراة
+    await p.locator('.podium').waitFor(); assert.deepEqual(await p.locator('.podium b').allInnerTexts().then((l) => l.map((t) => t.match(/\d/)[0])), ['2', '0']); await shot(p, 'classic-result');
+    assert.deepEqual(await p.evaluate(() => { const k = JSON.parse(localStorage.xoyz_stats)[''].kinds; return [Object.keys(k), k.classic.wins, k.classic.goals]; }), [['classic'], 1, 0]);
+    await act(p, 'local'); await act(p, 'start-local'); await put(3); await act(p, 'menu'); await act(p, 'm-home'); await act(p, 'yes'); await p.locator('.held').waitFor(); await shot(p, 'home-held');
+    await p.reload(); await p.locator('dialog [data-a=saved-drop]').click(); await p.locator('.held').waitFor({ state: 'detached' }); await p.reload(); await p.locator('.home').waitFor(); assert.equal(await p.locator('dialog[open]').count(), 0);
+  },
+  async 'الخروج والانقطاع: المباراة محفوظة، ويختار الإكمال أو الإلغاء'() {
+    const a = await device(390, 844), b = await device(360, 640), seen = (p, i, s) => p.locator('.cell').nth(i).and(p.locator(`[data-s=${s}]`)).waitFor(), turn = (p, i) => p.locator('.board.ready .cell').nth(i).click();
+    await a.goto(base + '/play/'); await act(a, 'online'); await a.fill('#oname', 'علي'); await act(a, 'create'); await a.locator('.code b').waitFor();
+    await a.locator('[data-a=rmode][data-v=x3]').click(); await shot(a, 'classic-lobby'); const code = (await a.locator('.code b').textContent()).trim();
+    await b.goto(`${base}/play/?room=${code}`); await b.fill('#oname', 'سارة'); await b.locator('.joinbox .btn').click(); await b.locator('.code').waitFor(); await act(a, 'start-room');
+    await turn(a, 4); await turn(b, 0); await seen(a, 0, 'O');
+    // خرج بنفسه: الآخر ينتظر، والرئيسية تعرض الإكمال
+    await act(b, 'menu'); await act(b, 'leave'); await shot(b, 'leave'); await b.locator('dialog [data-a=out]').click(); await b.locator('.held').waitFor(); await shot(b, 'held');
+    await a.locator('.cover.wait').waitFor(); await a.waitForTimeout(1200); await shot(a, 'waiting'); assert.equal(await a.locator('.board.ready').count(), 0);
+    await b.locator('.held [data-a=held-go]').click(); await seen(b, 4, 'X'); await a.locator('.cover').waitFor({ state: 'hidden' }); await turn(a, 1); await seen(b, 1, 'X');
+    // أغلق اللعبة وفتحها من جديد
+    await b.goto(base + '/privacy.html'); await a.locator('.cover.wait').waitFor(); await b.goto(base + '/play/'); await b.locator('dialog [data-a=held-go]').waitFor(); await shot(b, 'held-ask'); await b.waitForTimeout(400); assert.equal(await b.locator('.board .cell[data-a]').count(), 0);
+    await b.locator('dialog [data-a=held-go]').click(); await turn(b, 7); await seen(a, 7, 'O');
+    // انقطع الإنترنت ثم عاد والصفحة مفتوحة: يكمل وحده
+    if (!process.env.CF) { const back = [a, b].map((p) => p.waitForFunction(() => document.body.classList.contains('offline')).then(() => p.waitForFunction(() => !document.body.classList.contains('offline')))); live().forEach((c) => c.terminate()); await Promise.all(back); await a.locator('.cover').waitFor({ state: 'hidden' }); await seen(b, 7, 'O'); await turn(a, 2); await seen(b, 2, 'X'); await turn(b, 6); await seen(a, 6, 'O'); }
+    // فتحها وألغى: خسارة عليه، والآخر يكمل
+    await b.reload(); await b.locator('dialog [data-a=held-drop]').click(); await b.locator('.held').waitFor({ state: 'detached' }); await a.locator('.card .name', { hasText: 'روبوت' }).waitFor(); await a.locator('.cover').waitFor({ state: 'hidden' });
+    assert.equal(await b.evaluate(() => JSON.parse(localStorage.xoyz_stats)[''].kinds.classic.losses), 1);
+    await b.reload(); await b.locator('.home').waitFor(); await b.waitForTimeout(700); assert.equal(await b.locator('dialog[open], .held').count(), 0);
   },
   async 'الدوري كاملاً حتى الأوسمة'() {
     const p = await device(390, 844);
@@ -129,12 +161,12 @@ const parts = {
     await a.locator('.cell').nth(12).click(); await b.locator('.cell[data-s=X]').waitFor();
     await b.locator('.cell').nth(12).click({ force: true }); assert.equal(await b.locator('.cell[data-s=O]').count(), 0);
     await act(b, 'chat'); await b.locator('[data-a=say]').nth(1).click(); await a.locator('.bubble').waitFor(); await shot(a, 'online-game');
-    await b.reload(); await b.locator('.cell[data-s=X]').waitFor(); // يعود لمقعده بعد تحديث الصفحة
+    await b.reload(); await b.locator('dialog [data-a=held-go]').click(); await b.locator('.game .cell[data-s=X]').waitFor(); // يُسأل بعد تحديث الصفحة، ثم يعود لمقعده
     await finish([a, b], a.locator('.podium'));
     await a.locator('.podium').waitFor(); await b.locator('.podium').waitFor(); await shot(b, 'online-result');
     await act(a, 'rematch'); await act(b, 'rematch'); await a.locator('.board').waitFor(); await b.locator('.board').waitFor();
     assert.equal(await a.evaluate(() => JSON.parse(localStorage.xoyz_stats)[''].kinds.room.matches), 1);
-    await act(b, 'menu'); await act(b, 'leave'); await b.locator('[data-a=yes]').click(); await b.locator('.home').waitFor();
+    await act(b, 'menu'); await act(b, 'leave'); await b.locator('dialog [data-a=drop]').click(); await b.locator('.home').waitFor();
     assert.deepEqual(await b.evaluate(() => { const k = JSON.parse(localStorage.xoyz_stats)[''].kinds; return [Object.keys(k), k.room.matches, k.room.losses >= 1]; }), [['room'], 2, true]); // المغادرة خسارة
     await a.locator('.card .name', { hasText: 'روبوت' }).waitFor();
     // مغادرة ثم إنشاء غرفة فوراً: الاتصال القديم لا يُسقط الجديد

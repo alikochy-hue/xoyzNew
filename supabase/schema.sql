@@ -71,13 +71,15 @@ create index if not exists xoyz_messages_at on public.xoyz_messages (at);
 -- إحصاءات كل حساب لكل نوع لعب. device فارغ = كتبها الخادم، وإلا فهي مجاميع جهاز من أجهزة اللاعب.
 create table if not exists public.xoyz_stats (
   player uuid not null references public.xoyz_players (id) on delete cascade,
-  kind text not null check (kind in ('ranked', 'public', 'room', 'league', 'bots', 'device', 'dleague', 'old')),
+  kind text not null,
   device text not null default '' check (device ~ '^([A-Za-z0-9]{8})?$'),
   matches integer not null default 0, wins integer not null default 0, draws integer not null default 0, losses integer not null default 0,
   rounds integer not null default 0, rounds_won integer not null default 0, goals integer not null default 0, fives integer not null default 0,
   payag integer not null default 0, namdar integer not null default 0, pahlawan integer not null default 0,
   primary key (player, kind, device)
 );
+alter table public.xoyz_stats drop constraint if exists xoyz_stats_kind_check;
+alter table public.xoyz_stats add constraint xoyz_stats_kind_check check (kind in ('ranked', 'public', 'room', 'league', 'bots', 'device', 'dleague', 'classic', 'old'));
 -- أرقام المباريات التي حُسبت، حتى لا تُحسب مباراة مرتين إن أُعيد إرسالها. تُمسح بعد يومين.
 create table if not exists public.xoyz_counted (id text primary key, at timestamptz not null default now());
 create index if not exists xoyz_counted_at on public.xoyz_counted (at);

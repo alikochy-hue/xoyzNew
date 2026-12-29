@@ -2,8 +2,8 @@
 import { results } from './engine.js';
 import { PAYAG } from './league.js';
 
-// أونلاين: تصنيف، وخصم عام، وغرفة أصدقاء، ودوري. وعلى الجهاز: ضد الروبوت، ومع أشخاص، ودوري. old: مجموع ما قبل التفصيل.
-export const KINDS = ['ranked', 'public', 'room', 'league', 'bots', 'device', 'dleague', 'old'];
+// أونلاين: تصنيف، وخصم عام، وغرفة أصدقاء، ودوري. وعلى الجهاز: ضد الروبوت، ومع أشخاص، ودوري. classic: الثنائي 3×3 أينما لُعب. old: مجموع ما قبل التفصيل.
+export const KINDS = ['ranked', 'public', 'room', 'league', 'bots', 'device', 'dleague', 'classic', 'old'];
 export const FIELDS = ['matches', 'wins', 'draws', 'losses', 'rounds', 'rounds_won', 'goals', 'fives', 'payag', 'namdar', 'pahlawan'];
 
 export const sum = (...rows) => Object.fromEntries(FIELDS.map((f) => [f, rows.reduce((a, r) => a + (r?.[f] ?? 0), 0)]));
@@ -14,7 +14,7 @@ export function tally(st, seat, { quit = null, payag = true } = {}) {
   const kind = quit !== null && quit !== undefined ? (quit === seat ? 'loss' : 'win') : !mine ? 'loss' : r.draw ? 'draw' : 'win';
   return sum({
     matches: 1, wins: +(kind === 'win'), draws: +(kind === 'draw'), losses: +(kind === 'loss'), payag: payag ? PAYAG[kind] : 0,
-    rounds: st.round + (st.phase === 'play' ? 0 : 1), rounds_won: st.won?.[seat] ?? 0, goals: st.totals[seat], fives: st.fives[seat],
+    rounds: st.round + (st.phase === 'play' ? 0 : 1), rounds_won: st.won?.[seat] ?? 0, goals: st.cfg.classic ? 0 : st.totals[seat], fives: st.fives[seat],
   });
 }
 

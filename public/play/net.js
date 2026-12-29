@@ -9,7 +9,7 @@ export const base = () => conf || location.origin;
 const url = () => (conf || location.origin).replace(/^http/, 'ws') + '/ws';
 
 export class Net {
-  constructor(name, on) { this.name = name; this.on = on; this.tries = 0; this.queue = []; this.open(); }
+  constructor(name, on, ask = () => false) { this.name = name; this.on = on; this.ask = ask; this.tries = 0; this.queue = []; this.open(); }
 
   open() {
     clearTimeout(this.retry);
@@ -18,7 +18,7 @@ export class Net {
     try { ws = new WebSocket(url()); } catch { return this.again(); }
     this.ws = ws;
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: 'hello', token: saved.token(), name: this.name }));
+      ws.send(JSON.stringify({ t: 'hello', token: saved.token(), name: this.name, ask: this.ask() }));
       clearInterval(this.beat);
       this.seen = Date.now();
       // رسالة دورية تُبقي الخادم المجاني مستيقظاً وتكشف الاتصال الميت.

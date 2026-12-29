@@ -47,6 +47,7 @@ export class Session {
     if (!result) return false;
     if (!this.online) this.history.push(this.state);
     this.state = result.state;
+    if (this.paused) this.left = this.turnMs;
     this.#arm();
     this.onChange(result.event);
     return true;
@@ -87,6 +88,19 @@ export class Session {
     this.#arm(this.left);
     this.onChange({ type: 'resume' });
     return true;
+  }
+
+  // توقف المباراة أونلاين حتى يعود الغائب. الخادم وحده يقرر، ولا يضيع شيء من وقت الدور.
+  freeze() {
+    if (this.paused || this.dead) return;
+    this.left = this.remaining() || this.turnMs;
+    this.paused = true;
+    this.#disarm();
+  }
+  thaw() {
+    if (!this.paused) return;
+    this.paused = false;
+    this.#arm(this.left);
   }
 
   #undoIndex() {

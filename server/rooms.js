@@ -10,7 +10,11 @@ import { goodName, loginEmail, newRecovery, goodRecovery, recoveryHash, MIN_PASS
 
 export const T = {
   lobbyGrace: 45_000,   // مهلة عودة المنقطع في غرفة الانتظار
-  playGrace: 30_000,    // بعدها يلعب روبوت مكان المنقطع حتى يعود (وفي التصنيف يخسر)
+  playGrace: 30_000,    // غرف عامة: بعدها يلعب روبوت مكان الغائب حتى يعود
+  wait: 300_000,        // غرف الأصدقاء: تتوقف المباراة وتنتظر الغائب، ثم روبوت مكانه حتى يعود
+  rankedGrace: 90_000,  // التصنيف: يخسر من يغيب أطول من هذا
+  held: 1_800_000,      // غاب الجميع أثناء اللعب: تبقى المباراة كما هي هذه المدة
+  save: 2_000,          // حفظ الغرف التي تغيرت، فلا تضيع إن أُعيد تشغيل الخادم
   nextRound: 7_000,
   rematch: 15_000,
   autoStart: 4_000,     // المباراة العشوائية بعد اكتمال اللاعبين
@@ -30,13 +34,16 @@ const isTag = (s) => /^[1-9]\d{7}$/.test(s);
 const goodPass = (s) => typeof s === 'string' && s.length >= MIN_PASS && s.length <= MAX_PASS;
 // نص رسالة: سطر واحد بلا رموز تحكم أو تقليب اتجاه. الوصلة الصفرية تبقى لأن الفارسية تحتاجها.
 export const cleanText = (v) => [...String(v ?? '').replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]+/gu, ' ').trim()].slice(0, 300).join('').toWellFormed();
+const here = (p) => !!p?.online && !p.out; // حاضر في غرفته الآن
 const newId = (n = 9) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, '-').replace(/\//g, '_');
 const newCode = () => String(10000 + crypto.getRandomValues(new Uint32Array(1))[0] % 90000);
 const emptySeat = () => ({ p: null, bot: 0, away: false, name: '', em: null });
 
 export class Lobby {
-  constructor({ clock = realClock, maxRooms = 500, db = null, log = console.error, ...opts } = {}) {
-    Object.assign(this, { clock, maxRooms, db, log, opts });
+  // store: { put(code, data), delete(code) } لحفظ الغرف خارج الذاكرة، اختياري
+  constructor({ clock = realClock, maxRooms = 500, db = null, store = null, log = console.error, ...opts } = {}) {
+    Object.assign(this, { clock, maxRooms, db, store, log, opts });
+    this.dirty = new Set();
     this.rooms = new Map();
     this.players = new Map(); // token -> player
     this.queue = [];          // طابور التصنيف: { p, since }
@@ -44,10 +51,42 @@ export class Lobby {
     this.recovers = [];       // محاولات استرجاع كلمة السر في الساعة الأخيرة: { ip, at }
   }
 
-  connect(token, name, send) {
+  // ---------- حفظ الغرف ----------
+  touch(code) {
+    if (!this.store) return;
+    this.dirty.add(code);
+    this.saveTimer ??= this.clock.set(() => {
+      this.saveTimer = null;
+      const codes = [...this.dirty]; this.dirty.clear();
+      for (const c of codes) {
+        const data = this.rooms.get(c)?.pack();
+        Promise.resolve(data ? this.store.put(c, data) : this.store.delete(c)).catch((e) => this.log('store', e.message));
+      }
+    }, T.save);
+  }
+  restore(list) {
+    for (const d of list) {
+      try { if (this.clock.now() - d.at < T.held && !this.rooms.has(d.code)) { Room.unpack(this, d); continue; } } catch (e) { this.log('restore', e.message); }
+      this.touch(d.code);
+    }
+  }
+  // مكان لغرفة جديدة: عند الامتلاء تُغلق أقدم غرفة ليس فيها أحد.
+  makeRoom() {
+    if (this.rooms.size < this.maxRooms) return true;
+    const idle = [...this.rooms.values()].find((r) => !r.people().some(here));
+    idle?.close();
+    return !!idle;
+  }
+
+  // مباراة خرج منها اللاعب وما زال مقعده محفوظاً: يختار أن يكملها أو يلغيها.
+  // busy: طلب شيئاً آخر قبل أن يختار.
+  offer(p, busy = false) { p.send?.({ t: 'held', busy, game: p.out && p.room?.phase === 'play' ? p.room.view(p) : null }); }
+
+  // ask: فُتحت اللعبة من جديد، فلا يعود إلى مباراته قبل أن يختار.
+  connect(token, name, send, ask = false) {
     let p = typeof token === 'string' ? this.players.get(token) : null;
     if (!p) {
-      p = { token: newId(18), id: newId(), room: null, user: null };
+      p = { token: newId(18), id: newId(), room: null, user: null, out: false };
       this.players.set(p.token, p);
     }
     const old = p.send;
@@ -57,7 +96,9 @@ export class Lobby {
     old?.(null); // جلسة أحدث حلت محل القديمة
     send({ t: 'welcome', token: p.token });
     if (p.user) send({ t: 'me', me: p.user });
-    p.room?.returned(p);
+    if (ask && p.room?.phase === 'play' && p.room.seatOf(p) >= 0) { p.out = true; p.room.settle(); }
+    else if (!p.out || !ask) p.room?.returned(p);
+    if (ask) this.offer(p);
     return p;
   }
 
@@ -70,7 +111,13 @@ export class Lobby {
 
   handle(p, m) {
     const fail = (code) => p.send?.({ t: 'error', code });
+    if (p.out && ['create', 'quick', 'join', 'ranked', 'invite'].includes(m?.t)) {
+      if (p.room?.phase === 'play') return this.offer(p, true);
+      p.room?.leave(p);
+    }
     switch (m?.t) {
+      case 'out': p.room?.out(p); return;
+      case 'resume': if (p.room?.phase === 'play') p.room.returned(p); else this.offer(p); return;
       case 'name':
         p.name = cleanName(m.name); p.room?.renamed(p);
         if (p.user && p.user.name !== p.name) { p.user.name = p.name; this.ask(p, (db) => db.rename(p.user.id, p.name)); }
@@ -81,7 +128,7 @@ export class Lobby {
         p.room?.leave(p);
         let room = m.t === 'quick' && [...this.rooms.values()].find((r) => r.public && r.mode === m.mode && r.phase === 'lobby' && r.freeSeat() >= 0);
         if (!room) {
-          if (this.rooms.size >= this.maxRooms) return fail('busy');
+          if (!this.makeRoom()) return fail('busy');
           room = new Room(this, m.mode, m.t === 'quick');
           if (m.t === 'create') { if (isTheme(m.theme)) room.theme = m.theme; room.listed = m.open === true; }
         }
@@ -207,7 +254,7 @@ export class Lobby {
 
   // الغرف العامة التي فيها مقعد، الأحدث أولاً.
   listed() {
-    return [...this.rooms.values()].filter((r) => (r.listed || r.public) && r.phase === 'lobby' && r.host?.online && r.freeSeat() >= 0)
+    return [...this.rooms.values()].filter((r) => (r.listed || r.public) && r.phase === 'lobby' && here(r.host) && r.freeSeat() >= 0)
       .reverse().slice(0, MAX_LISTED)
       .map((r) => ({ code: r.code, host: r.host.name, mode: r.mode, theme: r.theme, taken: r.seats.filter((s) => s.p || s.bot).length, seats: r.seats.length }));
   }
@@ -356,10 +403,10 @@ export class Room {
     const people = this.people();
     if (!people.length) return this.close();
     const seated = this.seats.map((s) => s.p).filter(Boolean);
-    if (!seated.includes(this.host) || !this.host.online)
-      this.host = seated.find((p) => p.online) ?? (seated.includes(this.host) ? this.host : seated[0] ?? null);
-    if (people.some((p) => p.online)) this.cancel('empty');
-    else if (!this.timers.empty) this.after('empty', T.emptyRoom, () => this.close());
+    if (!seated.includes(this.host) || !here(this.host))
+      this.host = seated.find(here) ?? (seated.includes(this.host) ? this.host : seated[0] ?? null);
+    if (people.some(here)) this.cancel('empty');
+    else if (!this.timers.empty) this.after('empty', this.phase === 'play' ? T.held : T.emptyRoom, () => this.close());
     if (this.phase === 'lobby') this.dress();
     if (this.public && this.phase === 'lobby' && this.freeSeat() < 0) {
       if (!this.timers.auto) this.after('auto', T.autoStart, () => this.begin());
@@ -373,8 +420,9 @@ export class Room {
     this.clearTables();
     Object.keys(this.timers).forEach((k) => this.cancel(k));
     this.lobby.rooms.delete(this.code);
+    this.lobby.touch(this.code);
     for (const p of this.people()) {
-      p.room = null;
+      p.room = null; p.out = false;
       p.send?.({ t: 'left' });
       if (!p.online) this.lobby.players.delete(p.token);
     }
@@ -403,11 +451,37 @@ export class Room {
     if (this.spectators.has(p)) return this.leave(p);
     const key = 'gone:' + p.id;
     if (this.phase === 'lobby') this.after(key, T.lobbyGrace, () => this.leave(p));
-    else this.after(key, T.playGrace, () => this.substitute(p));
     this.settle();
   }
 
+  // خرج من المباراة ليكملها لاحقاً. مقعده وأهدافه محفوظة كما لو انقطع اتصاله.
+  out(p) {
+    if (this.phase !== 'play' || this.seatOf(p) < 0) { this.leave(p); p.send?.({ t: 'left' }); return; }
+    p.out = true;
+    this.settle();
+  }
+
+  // قبل كل بث: من غاب يُنتظر أو يحل محله روبوت، والمباراة تتوقف ما دام أحد لاعبيها منتظَراً أو غاب الجميع.
+  get waits() { return !this.public && !this.listed && !this.ranked; }
+  missing(i) { const s = this.seats[i]; return !!s.p && !here(s.p) && !s.away; }
+  attend() {
+    if (this.phase !== 'play') return;
+    const any = this.seats.some((s) => here(s.p));
+    this.seats.forEach((s, i) => {
+      if (!s.p) return;
+      const key = 'gone:' + s.p.id, { p } = s;
+      if (!this.missing(i) || !(any || this.ranked)) this.cancel(key);
+      else if (!this.timers[key]) this.after(key, this.ranked ? T.rankedGrace : this.waits ? T.wait : T.playGrace, () => this.substitute(p));
+    });
+    for (const t of this.tables) {
+      if (t.done) continue;
+      t.frozen = !this.ranked && (!any || (this.waits && t.seats.some((i) => this.missing(i))));
+      if (t.frozen) t.session.freeze(); else t.session.thaw();
+    }
+  }
+
   returned(p) {
+    p.out = false;
     this.cancel('gone:' + p.id);
     this.renamed(p);
     this.back(p);
@@ -430,6 +504,7 @@ export class Room {
   }
 
   leave(p) {
+    p.out = false;
     this.cancel('gone:' + p.id);
     const i = this.seatOf(p);
     if (i >= 0 && this.phase === 'play') { if (this.ranked) this.giveUp(i); else this.walkout(i); }
@@ -458,7 +533,6 @@ export class Room {
     this.votes.clear();
     this.clearTables();
     this.phase = 'play';
-    for (const s of this.seats) if (s.p && !s.p.online) this.after('gone:' + s.p.id, T.playGrace, () => this.substitute(s.p));
     if (isLeague(this.mode)) {
       this.league = League.createLeague(this.seats.map((s) => ({ name: s.name, em: s.em, bot: s.p ? 0 : s.bot })));
       this.wave();
@@ -467,14 +541,13 @@ export class Room {
 
   open(cfg, seats, extra = {}) {
     const table = { mid: newId(), seats, seq: 0, done: false, ...extra }, people = seats.filter((i) => this.seats[i].p).length;
-    table.kind = this.ranked ? 'ranked' : isLeague(this.mode) ? 'league' : people < 2 ? 'bots' : this.public || this.listed ? 'public' : 'room';
-    table.session = new Session({
-      cfg, online: true, clock: this.clock, ...this.lobby.opts,
-      seats: seats.map((i) => { const s = this.seats[i]; return { name: s.name, bot: s.p ? (s.away ? SUB_LEVEL : 0) : s.bot, sym: SYMBOLS[i], em: s.em }; }),
-      onChange: (e) => this.onGame(table, e),
-    });
-    this.tables.push(table);
+    table.kind = cfg.classic ? 'classic' : this.ranked ? 'ranked' : isLeague(this.mode) ? 'league' : people < 2 ? 'bots' : this.public || this.listed ? 'public' : 'room';
+    this.start(table, { cfg, seats: seats.map((i) => { const s = this.seats[i]; return { name: s.name, bot: s.p ? (s.away ? SUB_LEVEL : 0) : s.bot, sym: SYMBOLS[i], em: s.em }; }) });
     table.session.start();
+  }
+  start(table, game) {
+    table.session = new Session({ ...game, online: true, clock: this.clock, ...this.lobby.opts, onChange: (e) => this.onGame(table, e) });
+    this.tables.push(table);
   }
 
   onGame(table, e) {
@@ -578,8 +651,8 @@ export class Room {
     this.league = null;
     this.phase = 'lobby'; this.votes.clear();
     this.seats = this.seats.map((s) => {
-      const stay = s.p ? s.p.online && !s.away : s.bot;
-      if (s.p && !stay) { this.cancel('gone:' + s.p.id); s.p.room = null; s.p.send?.({ t: 'left' }); if (!s.p.online) this.lobby.players.delete(s.p.token); }
+      const stay = s.p ? here(s.p) && !s.away : s.bot;
+      if (s.p && !stay) { this.cancel('gone:' + s.p.id); s.p.room = null; s.p.out = false; s.p.send?.({ t: 'left' }); if (!s.p.online) this.lobby.players.delete(s.p.token); }
       return stay ? s : emptySeat();
     });
   }
@@ -594,6 +667,11 @@ export class Room {
         return;
       }
       case 'back': this.back(p); return;
+      case 'go-on': { // لا ينتظر الغائب: روبوت مكانه حتى يعود
+        const t = i >= 0 && this.phase === 'play' && this.tableOf(i);
+        if (t && t.frozen) for (const k of t.seats) if (this.missing(k)) this.substitute(this.seats[k].p);
+        return;
+      }
       case 'chat': {
         if (!Number.isInteger(m.k) || !QUICK[m.k] || this.clock.now() - (p.chatAt ?? -1e9) < 800) return;
         p.chatAt = this.clock.now();
@@ -670,7 +748,8 @@ export class Room {
     return {
       t: 'room', code: this.code, mode: this.mode, public: this.public, open: this.listed, theme: this.theme, ranked: this.ranked, phase: this.phase,
       you: idx.indexOf(seat), seat, host: this.host ? this.seatOf(this.host) : -1, watching: this.spectators.size,
-      seats: idx.map((i) => { const x = this.seats[i]; return { name: x.name, sym: SYMBOLS[i], em: x.em, id: x.p?.id ?? null, bot: x.p ? (x.away ? SUB_LEVEL : 0) : x.bot, away: x.away, on: x.p ? x.p.online : true, vote: x.p ? this.votes.has(x.p.id) : true }; }),
+      seats: idx.map((i) => { const x = this.seats[i]; return { name: x.name, sym: SYMBOLS[i], em: x.em, id: x.p?.id ?? null, bot: x.p ? (x.away ? SUB_LEVEL : 0) : x.bot, away: x.away, on: x.p ? here(x.p) : true, vote: x.p ? this.votes.has(x.p.id) : true }; }),
+      frozen: !!t?.frozen && !t.done, wait: t?.frozen && !t.done ? Math.min(...t.seats.filter((i) => this.missing(i)).map((i) => this.leftOf('gone:' + this.seats[i].p.id) ?? T.wait)) : null,
       waiting: this.seats.filter((x) => x.p && !this.votes.has(x.p.id)).map((x) => x.name),
       match: s?.state ?? null, mid: t?.mid ?? null, kind: t?.kind ?? null, stage: t?.type ?? null, left: s && !t.done ? s.remaining() : 0,
       forfeit: this.forfeit, league: this.league && { players: this.league.players, matches: this.league.matches, playoffs: this.league.playoffs, out: this.league.out, final: this.league.final },
@@ -679,5 +758,49 @@ export class Room {
     };
   }
 
-  sync(table, event) { for (const p of this.people()) p.send?.(this.view(p, table, event)); }
+  sync(table, event) {
+    this.attend();
+    this.lobby.touch(this.code);
+    for (const p of this.people()) if (!p.out) p.send?.(this.view(p, table, event));
+  }
+
+  // ---------- الحفظ والاسترجاع ----------
+  // ما انتهى يُحفظ كغرفة انتظار، فنتيجته ذهبت إلى قاعدة البيانات.
+  pack() {
+    if (this.ranked && this.phase !== 'play') return null;
+    const playing = this.phase === 'play';
+    return JSON.parse(JSON.stringify({
+      at: this.clock.now(), code: this.code, mode: this.mode, public: this.public, listed: this.listed, theme: this.theme, ranked: this.ranked, uids: this.uids, playing, host: this.host?.token,
+      seats: this.seats.map(({ p, ...s }) => ({ ...s, p: p && { token: p.token, id: p.id, name: p.name, user: p.user, out: p.out } })),
+      league: playing ? this.league : null,
+      tables: playing ? this.tables.filter((t) => !t.done).map(({ session, ...t }) => ({ ...t, game: session.save() })) : [],
+    }));
+  }
+  static unpack(lobby, d) {
+    if (!Object.hasOwn(ROOM_MODES, d.mode)) throw new Error('mode');
+    const r = new Room(lobby, d.mode, d.public);
+    try { r.fill(d); } catch (e) { r.close(); throw e; }
+  }
+  fill(d) {
+    const r = this, { lobby } = this;
+    lobby.rooms.delete(r.code); r.code = d.code; lobby.rooms.set(d.code, r);
+    Object.assign(r, { listed: d.listed, theme: d.theme, ranked: d.ranked, uids: d.uids, league: d.league, phase: d.playing ? 'play' : 'lobby' });
+    r.seats = d.seats.map((s) => {
+      if (!s.p) return s;
+      return { ...s, p: { ...s.p, room: r, online: false, send: null } };
+    });
+    for (const { p } of r.seats) if (p) {
+      lobby.players.set(p.token, p);
+      if (!d.playing) r.after('gone:' + p.id, T.lobbyGrace, () => r.leave(p));
+    }
+    r.host = r.seats.find((s) => s.p?.token === d.host)?.p ?? null;
+    for (const { game, ...t } of d.tables) {
+      const { cfg, seats, ...saved } = game;
+      r.start(t, { cfg, seats, saved });
+      t.session.paused = true; // حتى يعود أول لاعب
+      if (t.session.state.phase === 'roundEnd') r.after('next:' + t.mid, T.nextRound, () => t.session.nextRound());
+    }
+    if (d.playing && !d.tables.length) { if (League.next(r.league).type === 'done') r.crown(); else r.after('wave', T.wave, () => r.wave()); }
+    r.settle();
+  }
 }

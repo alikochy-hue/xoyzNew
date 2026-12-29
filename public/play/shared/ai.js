@@ -87,10 +87,43 @@ const pick = (list, rng) => {
   return ties[Math.floor(rng() * ties.length)][0];
 };
 
+// الكلاسيكي 3×3 يُحسب حتى آخره: 1 فوز لمن عليه الدور، 0 تعادل، -1 خسارة.
+const known = new Map();
+function solve(board, p) {
+  const key = p + board.map((v) => v ?? '-').join('');
+  if (known.has(key)) return known.get(key);
+  let best = -1;
+  const cells = emptyCells(board);
+  if (!cells.length) best = 0;
+  for (const c of cells) {
+    board[c] = p;
+    const v = scoreMove(board, 3, c, p).points ? 1 : -solve(board, 1 - p);
+    board[c] = null;
+    if (v > best) best = v;
+    if (best === 1) break;
+  }
+  known.set(key, best);
+  return best;
+}
+const SLIP = [0, 0.7, 0.35, 0.12, 0]; // احتمال حركة عشوائية في كل مستوى
+function classicMove(board, p, cells, level, rng) {
+  const wins = cells.filter((c) => scoreMove(board, 3, c, p).points);
+  if (wins.length && level > 1) return wins[0];
+  if (rng() < SLIP[level]) return cells[Math.floor(rng() * cells.length)];
+  const work = board.slice();
+  return pick(cells.map((c) => {
+    work[c] = p;
+    const v = wins.includes(c) ? 1 : -solve(work, 1 - p);
+    work[c] = null;
+    return [c, v];
+  }), rng);
+}
+
 export function chooseMove(state, level, rng = Math.random) {
   const { board, cfg, turn: p } = state;
   const cells = emptyCells(board);
   if (!cells.length) return null;
+  if (cfg.classic) return classicMove(board, p, cells, level, rng);
   if (level === 1) {
     if (rng() < 0.65) return cells[Math.floor(rng() * cells.length)];
     return pick(cells.map((c) => [c, rate(board, cfg, c, p, {})]), rng);

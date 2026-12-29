@@ -11,7 +11,8 @@ export class GameServer extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     const supabase = supabaseFrom(env, { signed: true });
-    this.lobby = new Lobby({ db: supabase && connectDb({ ...supabase, fetch: (...a) => fetch(...a), sign: (text) => this.sign(text) }) });
+    const store = { put: (code, data) => ctx.storage.put('room:' + code, data), delete: (code) => ctx.storage.delete('room:' + code) };
+    this.lobby = new Lobby({ store, db: supabase && connectDb({ ...supabase, fetch: (...a) => fetch(...a), sign: (text) => this.sign(text) }) });
     // مفتاح التوقيع يُولَّد هنا مرة واحدة ولا يغادر هذا الكائن. نصفه العام وحده يُنشر في /api/key.
     ctx.blockConcurrencyWhile(async () => {
       let jwk = await ctx.storage.get('key');
@@ -20,6 +21,7 @@ export class GameServer extends DurableObject {
         await ctx.storage.put('key', jwk);
       }
       this.key = await crypto.subtle.importKey('jwk', jwk, ALG, false, ['sign']);
+      this.lobby.restore([...(await ctx.storage.list({ prefix: 'room:' })).values()]); // غرف كانت مفتوحة قبل تحديث الخادم أو توقفه
       this.publicKey = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
     });
     this.live = new Map(); // ws -> { conn, seen }

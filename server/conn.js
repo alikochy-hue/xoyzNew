@@ -12,7 +12,7 @@ export function attach(lobby, { send: raw, close, ip = '' }) {
       try { m = JSON.parse(text); } catch { return; }
       if (!m || typeof m !== 'object') return;
       if (m.t === 'ping') return send({ t: 'pong' });
-      if (!player) { if (m.t === 'hello') { player = lobby.connect(m.token, m.name, send); player.ip = ip; } return; }
+      if (!player) { if (m.t === 'hello') { player = lobby.connect(m.token, m.name, send, m.ask === true); player.ip = ip; } return; }
       if (player.send !== send) return;
       if (m.t === 'join') { // يصعّب تخمين رموز الغرف
         misses = misses.filter((t) => now - t < 60_000);

@@ -68,13 +68,72 @@ test('انقطاع قصير: يعود اللاعب لمقعده بنفس الر�
   g.clock.advance(5000);
   const b2 = g.user('سارة', g.b.p.token);
   assert.deepEqual([b2.room.you, b2.room.match.board[3], b2.room.match.turn], [1, 0, 1]);
-  assert.equal(b2.room.left, 35000);
+  assert.equal(b2.room.left, 40000); // الوقت توقف في غيابه
 });
-test('انقطاع طويل: روبوت يكمل، والعودة تستعيد المقعد', () => {
+test('غرفة الأصدقاء تنتظر الغائب 5 دقائق، ثم روبوت مكانه، والعودة تستعيد المقعد', () => {
   const g = pair(); g.a.do('start'); g.a.do('place', { cell: 3 }); g.b.drop();
-  g.clock.advance(T.playGrace + 2000);
-  assert.equal(g.a.room.match.turn, 0);
+  assert.deepEqual([g.a.room.frozen, g.a.room.wait], [true, T.wait]);
+  g.clock.advance(T.wait - 1); assert.deepEqual([g.a.room.match.turn, g.a.room.match.board.filter((v) => v !== null).length], [1, 1]);
+  g.clock.advance(2000); assert.deepEqual([g.a.room.frozen, g.a.room.match.turn], [false, 0]);
   assert.equal(g.user('سارة', g.b.p.token).room.seats[1].away, false);
+});
+test('الغرفة العامة لا تنتظر: روبوت بعد نصف دقيقة حتى يعود', () => {
+  const g = pair(); g.a.do('open', { open: true }); g.a.do('start'); g.a.do('place', { cell: 3 }); g.b.drop();
+  assert.equal(g.a.room.frozen, false); g.clock.advance(T.playGrace + 2000); assert.equal(g.a.room.match.turn, 0);
+});
+test('الخروج يحفظ المقعد والمباراة، ثم يكملها من يعود', () => {
+  const g = pair(); g.a.do('start'); g.a.do('place', { cell: 3 }); g.b.do('out');
+  assert.equal(g.a.room.frozen, true); assert.equal(g.a.room.seats[1].on, false);
+  const n = g.b.inbox.length; g.a.do('chat', { k: 0 }); g.a.do('place', { cell: 4 });
+  assert.equal(g.b.inbox.slice(n).filter((m) => m.t === 'room').length, 0);
+  g.b.do('create', { mode: '2' }); assert.deepEqual([g.b.last.t, g.b.last.busy, g.b.last.game.match.board[3]], ['held', true, 0]);
+  g.b.do('resume'); assert.deepEqual([g.b.room.you, g.b.room.match.board[3], g.a.room.frozen], [1, 0, false]);
+  g.b.do('place', { cell: 5 }); assert.equal(g.a.room.match.board[5], 1);
+});
+test('من يفتح اللعبة من جديد يُسأل قبل أن يعود: يكمل أو يلغي', () => {
+  const g = pair(); g.a.do('start'); g.a.do('place', { cell: 3 }); g.b.drop();
+  const inbox = [], send = (m) => inbox.push(m), p = g.lobby.connect(g.b.p.token, 'سارة', send, true);
+  assert.deepEqual(inbox.map((m) => m.t), ['welcome', 'held']); assert.equal(inbox[1].game.match.board[3], 0); assert.equal(g.a.room.frozen, true);
+  g.lobby.handle(p, { t: 'leave' }); assert.deepEqual([p.room, g.a.room.frozen, g.a.room.seats[1].bot > 0], [null, false, true]);
+  g.lobby.handle(p, { t: 'resume' }); assert.deepEqual(inbox.at(-1), { t: 'held', busy: false, game: null });
+  const c = [], q = g.lobby.connect(null, 'جديد', (m) => c.push(m), true); assert.equal(c.at(-1).game, null); assert.equal(q.room, null);
+});
+test('خرج الجميع: تبقى المباراة كما هي نصف ساعة ثم تُحذف', () => {
+  const g = pair(); g.a.do('start'); g.a.do('place', { cell: 3 }); g.a.do('out'); g.b.drop();
+  g.clock.advance(T.held - 1000); g.a.do('resume'); assert.deepEqual([g.a.room.match.board.filter((v) => v !== null).length, g.a.room.frozen], [1, true]);
+  g.a.do('out'); g.clock.advance(T.held + 1); assert.equal(g.lobby.rooms.size, 0); assert.equal(g.a.last.t, 'left');
+});
+test('من لا يريد الانتظار يكمل مع روبوت، والغائب يعود متى شاء', () => {
+  const g = pair(); g.a.do('start'); g.a.do('place', { cell: 3 }); g.b.do('out'); g.a.do('go-on');
+  assert.deepEqual([g.a.room.frozen, g.a.room.seats[1].away], [false, true]);
+  g.b.do('resume'); assert.equal(g.a.room.seats[1].away, false);
+});
+test('الغرف المحفوظة تعود بعد إعادة تشغيل الخادم: مباراة ودوري وغرفة انتظار', async () => {
+  const disk = new Map(), store = { put: async (k, v) => { disk.set(k, structuredClone(v)); }, delete: async (k) => { disk.delete(k); } };
+  const run = (clock) => new Lobby({ clock, store, rng: seeded(2) });
+  const join = (lobby, token, name, ask) => { const inbox = [], p = lobby.connect(token, name, (m) => inbox.push(m), ask); return { p, inbox, do: (t, x) => lobby.handle(p, { t, ...x }), get room() { return inbox.filter((m) => m?.t === 'room').at(-1); }, get last() { return inbox.at(-1); } }; };
+  for (const mode of ['2', 'league3']) {
+    disk.clear();
+    const clock = new FakeClock(), one = run(clock), us = ['a', 'b', 'c'].slice(0, mode === '2' ? 2 : 3).map((n) => join(one, null, n));
+    us[0].do('create', { mode }); us.slice(1).forEach((u) => u.do('join', { code: us[0].room.code })); us[0].do('start');
+    us[0].do('place', { cell: 7 }); clock.advance(T.save); assert.equal(disk.size, 1);
+    const later = new FakeClock(); later.advance(clock.now() + 5000);
+    const two = run(later); two.restore([...disk.values()]);
+    const back = us.map((u, i) => join(two, u.p.token, 'abc'[i], i === 0));
+    assert.equal(back[0].inbox.at(-1).game.match.board[7], 0); back[0].do('resume');
+    assert.deepEqual([back[1].room.code, back[1].room.match.board[7], back[1].room.match.turn, back[1].room.frozen], [us[0].room.code, 0, 1, false]);
+    back[1].do('place', { cell: 8 }); assert.equal(back[0].room.match.board[8], 1);
+    back.forEach((u) => u.do('leave')); later.advance(T.save); assert.equal(disk.size, 0);
+  }
+  const old = run(new FakeClock()); old.log = () => {}; old.clock.advance(T.held * 3); disk.set('1', { at: 0, code: '1' }); old.restore([{ at: 0, code: '1' }, { at: old.clock.now(), code: '2', mode: 'x' }, { at: old.clock.now(), code: '3', mode: '2', seats: [{ p: { token: 't', id: 'i' } }, null] }]);
+  old.clock.advance(T.save); assert.deepEqual([old.rooms.size, old.players.size, disk.size], [0, 0, 0]); // القديم والتالف يُحذفان
+});
+test('نظام الكلاسيكي الثنائي أونلاين: ثلاثة على خط تنهي الجولة، ونوعه في الإحصاءات مستقل', () => {
+  const g = pair('x3'); g.a.do('start'); assert.deepEqual([g.a.room.kind, g.a.room.match.board.length], ['classic', 9]);
+  const win = (x, y) => { for (const [p, c] of [[x, 0], [y, 3], [x, 1], [y, 4], [x, 2]]) p.do('place', { cell: c }); };
+  win(g.a, g.b); assert.deepEqual([g.a.room.match.phase, g.a.room.match.totals], ['roundEnd', [1, 0]]);
+  g.clock.advance(T.nextRound); win(g.b, g.a); g.clock.advance(T.nextRound); win(g.a, g.b);
+  assert.deepEqual([g.b.room.phase, g.b.room.match.totals], ['over', [2, 1]]);
 });
 test('مغادرة لاعب أثناء اللعب لا توقف الباقي', () => {
   const g = pair(); g.a.do('start'); g.a.do('leave');
@@ -83,7 +142,7 @@ test('مغادرة لاعب أثناء اللعب لا توقف الباقي', (
 });
 test('الغرفة تُحذف حين يغادر الجميع أو ينقطعون طويلاً', () => {
   const g = pair(); g.a.do('leave'); g.b.do('leave'); assert.equal(g.lobby.rooms.size, 0);
-  const h = pair(); h.a.do('start'); h.a.drop(); h.b.drop(); h.clock.advance(T.emptyRoom + 1);
+  const h = pair(); h.a.do('start'); h.a.drop(); h.b.drop(); h.clock.advance(T.held + 1);
   assert.deepEqual([h.lobby.rooms.size, h.lobby.players.size, h.clock.q.size], [0, 0, 0]);
 });
 test('المطابقة العشوائية تجمع لاعبين وتبدأ وحدها', () => {
