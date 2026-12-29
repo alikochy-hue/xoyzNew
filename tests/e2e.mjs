@@ -33,7 +33,9 @@ const video = `${mkdtempSync(join(tmpdir(), 'xoyz-'))}/qr.y4m`; // كاميرا 
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`] });
 const errors = [];
 const device = async (w, h, opts = {}) => {
-  const c = await browser.newContext({ viewport: { width: w, height: h }, locale: 'ar', serviceWorkers: 'block', bypassCSP: !!process.env.CF, ...opts });
+  const { first, ...ctx } = opts; // first: أول فتح للعبة على هذا الجهاز
+  const c = await browser.newContext({ viewport: { width: w, height: h }, locale: 'ar', serviceWorkers: 'block', bypassCSP: !!process.env.CF, ...ctx });
+  if (!opts.first) await c.addInitScript((lang) => { localStorage.xoyz_prefs ??= JSON.stringify({ lang, picked: true }); }, (opts.locale ?? 'ar').slice(0, 2)); // من اختار لغته سابقاً
   const p = await c.newPage(); p.setDefaultTimeout(8000);
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => m.type() === 'error' && !errors.expect?.test(m.text()) && !(c.offline && /ERR_(INTERNET_DISCONNECTED|FAILED)/.test(m.text())) && errors.push(m.text()));
@@ -213,6 +215,28 @@ const parts = {
     await p.getByText('Payag').first().waitFor(); await shot(p, 'league-match'); await act(p, 'league-table'); await shot(p, 'league3');
     await p.reload(); assert.equal(await p.evaluate(() => document.documentElement.dataset.look), 'dark');
     assert.ok(await p.locator('.hboard img[src*="/liv."]').count());
+  },
+  async 'أول فتح: اللغة ثم الحساب ثم الرئيسية'() {
+    // لغة الهاتف عربية واللاعب إنجليزي: يرى اسم لغته قبل أي شيء
+    const p = await device(390, 844, { first: true }); await p.goto(base + '/play/');
+    assert.deepEqual(await p.locator('.gate .btn').allTextContents(), ['العربية', 'فارسی', 'English']); await shot(p, 'first-lang');
+    await p.locator('.gate .btn[data-v=en]').click(); await p.getByRole('button', { name: 'Create account' }).waitFor(); await shot(p, 'first-account');
+    await p.locator('.gate .seg [data-v=fa]').click(); await p.getByText('حساب خود را بسازید').waitFor(); await shot(p, 'first-account-fa'); await p.locator('.gate .seg [data-v=en]').click(); await p.getByText('Set up your account').waitFor();
+    await p.locator('[data-a=login][data-v=new]').click(); await p.fill('#lname', 'Emma'); await p.fill('#lpass', 'pass-123'); await p.locator('[data-f=login] .btn.main').click();
+    await p.getByText('Your account is ready').waitFor(); assert.match(await p.locator('.acct').innerText(), /Emma[^]*#[A-Z0-9]{5}/); await shot(p, 'first-ready');
+    await act(p, 'close'); assert.equal(await p.locator('.hbar [data-a=login]').count(), 0); await p.reload(); await p.locator('.home .stats').waitFor(); // لا يُسأل مرة ثانية
+    // بلا حساب: زر الحساب يبقى ظاهراً في الرئيسية والإعدادات
+    for (const [w, h] of [[360, 640], [640, 360], [1366, 768]]) {
+      const q = await device(w, h, { first: true }); await q.goto(base + '/play/'); await q.locator('.gate').waitFor();
+      const fits = () => q.evaluate(() => [...document.querySelectorAll('.btn, .ib, .me')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && e.scrollWidth <= e.clientWidth + 1; }) && document.getElementById('app').scrollWidth <= innerWidth);
+      for (const l of ['en', 'fa', 'ar']) { assert.ok(await fits()); await q.locator(`[data-a=start-lang][data-v=${l}]`).click(); await q.locator('[data-a=login]').first().waitFor(); assert.ok(await fits(), l + w); await act(q, 'home'); assert.ok(await fits(), 'home ' + l + w); if (w === 360) await shot(q, 'first-home-' + l); await q.evaluate(() => { const x = JSON.parse(localStorage.xoyz_prefs); delete x.picked; localStorage.xoyz_prefs = JSON.stringify(x); }); await q.reload(); await q.locator('.ask').waitFor(); }
+      await q.locator('[data-a=start-lang][data-v=ar]').click(); await act(q, 'home'); await act(q, 'settings'); await q.locator('dialog [data-a=login]').click(); await q.locator('#lname').waitFor();
+    }
+    // من رابط دعوة: اللغة ثم الغرفة مباشرة
+    const host = await device(390, 844); await host.goto(base + '/play/'); await act(host, 'online'); await host.fill('#oname', 'علي'); await act(host, 'create'); const code = (await host.locator('.code b').textContent()).trim();
+    const g = await device(390, 844, { first: true }); await g.goto(`${base}/play/?room=${code}`); await g.locator('.gate [data-v=fa]').click(); await g.fill('#oname', 'مهسا'); await g.locator('.joinbox .btn').click(); await host.getByText('مهسا').waitFor();
+    // تعليمات التثبيت حسب الهاتف
+    const ios = await device(390, 844, { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' }); await ios.goto(base + '/play/'); await act(ios, 'install'); assert.equal(await ios.locator('.steps').count(), 1); assert.equal(await ios.locator('.steps li').count(), 4); await shot(ios, 'install-ios');
   },
   async 'اللغات: كل لاعب بلغته في الغرفة نفسها، والأرقام تنتقل إلى الحساب'() {
     const a = await device(390, 844, { locale: 'en-US' }), b = await device(390, 844, { locale: 'fa-IR' });

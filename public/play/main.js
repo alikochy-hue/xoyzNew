@@ -6,9 +6,9 @@ import { QUICK } from './shared/chat.js';
 import { THEMES, EMBLEMS, dress, isTheme } from './shared/themes.js';
 import { glyph, piece, mark, icon } from './glyphs.js';
 import { GameView, Remote, esc, who, gain, payagFor } from './game.js';
-import { LANGS, tr, count, setLang, pickLang, showName, keepName, dir, locale } from './i18n.js';
+import { LANGS, CHOOSE, tr, count, setLang, pickLang, showName, keepName, dir, locale } from './i18n.js';
 import { sum, tally } from './shared/stats.js';
-import { Net, base, available as onlineOk } from './net.js';
+import { Net, base, site, available as onlineOk } from './net.js';
 import { qrcode } from './vendor/qrcode.js';
 import { sfx, setSound, unlock } from './audio.js';
 import * as store from './store.js';
@@ -83,6 +83,23 @@ function show(name, html) {
 const head = (title, back = 'home') => `<header class="top"><button class="ib" data-a="${back}" aria-label="${tr('رجوع')}">${icon('back')}</button><h1>${title}</h1></header>`;
 const every = (fn) => { clearInterval(countdown); fn(); countdown = setInterval(fn, 250); };
 
+// ---------- أول فتح: اللغة، ثم الحساب، ثم الرئيسية ----------
+const bigLogo = () => `<h1 class="logo" dir="ltr" aria-label="X O Y Z">${SYMBOLS.map((s) => glyph(s)).join('')}</h1>`;
+function langScreen() {
+  const each = (f) => Object.keys(LANGS).map(f).join('');
+  show('lang', `<section class="gate">${bigLogo()}<div class="ask">${each((l) => `<p lang="${l}" dir="auto">${CHOOSE[l]}</p>`)}</div>
+  <div class="menu">${each((l) => `<button class="btn big" lang="${l}" data-a="start-lang" data-v="${l}">${LANGS[l]}</button>`)}</div></section>`);
+}
+function welcome() {
+  show('welcome', `<section class="gate">${seg(tr('اللغة'), Object.entries(LANGS).map(([id, name]) => ['start-lang', id, name, id === store.prefs().lang]))}${bigLogo()}
+  <div class="ask"><h2>${tr('سجّل حسابك')}</h2><p>${tr('الحساب يحفظ أرقامك وترتيبك العالمي وأصدقاءك، ويعمل على كل أجهزتك.')}</p></div>
+  <div class="menu"><button class="btn main big" data-a="login" data-v="new">${tr('إنشاء حساب')}</button><button class="btn big" data-a="login" data-v="old">${tr('لدي حساب')}</button>
+  ${account.hasGoogle() ? `<button class="btn big" data-a="google">${tr('المتابعة بحساب Google')}</button>` : ''}
+  <button class="btn quiet" data-a="home">${tr('العب بلا حساب')}</button></div></section>`);
+}
+const siteLink = () => (site ? `<a class="btn main" href="${site}/play/" target="_blank" rel="noopener">${tr('افتح موقع اللعبة')}</a><p class="hint" dir="ltr">${site.replace('https://', '')}</p>` : '');
+const installed = () => matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+
 // ---------- الرئيسية ----------
 function home() {
   session?.destroy(); session = null;
@@ -92,12 +109,12 @@ function home() {
   show('home', `
 <section class="home">
   <header class="hbar">
-    <button class="me" data-a="profile"><span class="ava">${piece(ems[0], 'X')}</span><span><b>${p.name ? who(p.name) : tr('أضف اسمك')}</b><small dir="ltr">${p.id}</small></span></button>
-    <span class="stats"><span><b>${all.payag}</b> ${tr('Payag')}</span><span><b>${all.wins}</b> ${tr('فوز')}</span></span>
+    <button class="me" data-a="profile"><span class="ava">${piece(ems[0], 'X')}</span><span><b>${who(p.name || 'لاعب')}</b>${a ? `<small dir="ltr">${p.id}</small>` : `<small>${tr('بلا حساب')}</small>`}</span></button>
+    ${a ? `<span class="stats"><span><b>${all.payag}</b> ${tr('Payag')}</span><span><b>${all.wins}</b> ${tr('فوز')}</span></span>` : `<button class="btn main small" data-a="login">${tr('إنشاء حساب')}</button>`}
     <button class="ib" data-a="settings" aria-label="${tr('الإعدادات')}">${icon('gear')}</button>
   </header>
   <div class="hero">
-    <h1 class="logo" dir="ltr" aria-label="X O Y Z">${SYMBOLS.map((s) => glyph(s)).join('')}</h1>
+    ${bigLogo()}
     <div class="hboard"><div class="board" style="--n:5" aria-hidden="true">${[...demo.padEnd(25, '.')].map((c, i) => { const k = SYMBOLS.indexOf(c); return `<div class="cell${c === 'X' ? ' scored' : ''}" data-s="${k < 0 ? '' : c}" style="--i:${i}">${k < 0 ? '' : piece(ems[k], c) + mark(ems[k], c)}</div>`; }).join('')}</div></div>
   </div>
   <div class="menu">
@@ -110,7 +127,7 @@ function home() {
       <button data-a="ranks">${icon('cup')}${tr('الصدارة')}</button>
       ${account.enabled() ? `<button data-a="friends">${icon('users')}${tr('الأصدقاء')}</button>` : ''}
       <button data-a="share-game">${icon('share')}${tr('شارك اللعبة')}</button>
-      <button data-a="install">${icon('down')}${tr('تثبيت')}</button>
+      ${installed() ? '' : `<button data-a="install">${icon('down')}${tr('تثبيت')}</button>`}
     </nav>
   </div>
 </section>`);
@@ -163,7 +180,7 @@ function profileScreen() {
   show('profile', head(tr('ملفك الشخصي')) + `<div class="page">
   <section class="joinbox"><label class="field" for="pname">${tr('الاسم')}</label><div class="row"><input id="pname" maxlength="14" value="${esc(a?.name ?? store.profile().name)}" placeholder="${tr('اسمك في اللعبة')}" autocomplete="nickname"><button class="btn main" data-a="save-profile">${tr('حفظ')}</button></div>
   ${a ? `<div class="tagline"><span>${tr('معرّفك')} <b dir="ltr">${esc(a.tag)}</b></span>${stats.ranked?.matches ? `<span>${tr('ترتيبك العالمي')} <b>${a.rank}</b></span>` : ''}</div>`
-    : `<p class="hint">${tr('تلعب الآن بلا حساب، فأرقامك على هذا الجهاز وحده. أنشئ حساباً لتبقى محفوظة وتنتقل معك إلى أي جهاز.')}</p>${account.enabled() ? `<button class="btn" data-a="login">${tr('حساب جديد أو دخول')}</button>` : ''}`}</section>
+    : `<p class="hint">${tr('تلعب الآن بلا حساب، فأرقامك على هذا الجهاز وحده. أنشئ حساباً لتبقى محفوظة وتنتقل معك إلى أي جهاز.')}</p><button class="btn main" data-a="login">${tr('حساب جديد أو دخول')}</button>`}</section>
   <h2>${tr('المجموع')}</h2>${statGrid(all)}
   <h2>${tr('الأوسمة')}</h2><div class="medals">${medal('star', 'نامدار', 'أكثر ربطات خماسية', all.namdar)}${medal('bolt', 'پهلوان', 'أعلى مجموع أهداف', all.pahlawan)}</div>
   <h2>${tr('حسب نوع اللعب')}</h2>
@@ -193,13 +210,13 @@ function loginDialog(why = tr('الحساب يحفظ أرقامك وترتيبك
   <button class="btn quiet" data-a="close">${tr('ليس الآن')}</button>`);
 }
 const loginBusy = (on) => { const b = dlg.querySelector('[data-f=login] .btn.main'); if (b) b.disabled = on; };
-async function logIn(name, pass) {
+async function logIn(name, pass, created = false) {
   try {
     if (!await account.withPassword(name, pass)) { loginBusy(false); return toast(tr('الاسم أو كلمة السر غير صحيحة')); }
   } catch (e) { loginBusy(false); return toast(e.status === 429 ? tr('محاولات كثيرة، انتظر دقيقة') : tr('تعذر الدخول، تحقق من الاتصال')); }
   store.savePrefs({ login: name });
   if (!store.profile().name) store.saveProfile({ name });
-  freshLogin = true;
+  freshLogin = created ? 'new' : true;
   closeDialog();
   connect();
   net.name = store.profile().name;
@@ -210,7 +227,7 @@ async function logIn(name, pass) {
 function onSignup(code) {
   const s = signing; signing = null;
   if (!s) return;
-  if (code === 'ok') return logIn(s.name, s.pass);
+  if (code === 'ok') return logIn(s.name, s.pass, true);
   loginBusy(false);
   toast({ taken: tr('الاسم محجوز، جرّب اسماً آخر أو أضف إليه رقماً'), weak: tr('كلمة السر سهلة، اختر أصعب منها'), slow: tr('أُنشئت حسابات كثيرة، حاول بعد ساعة') }[code] ?? tr('تحقق من الاسم وكلمة السر'));
 }
@@ -406,7 +423,7 @@ function leaveOnline() {
   clearLink(); }
 
 function onlineScreen() {
-  if (!onlineOk) return show('online', head(tr('اللعب أونلاين')) + `<div class="page"><div class="empty"><h2>${tr('هذه نسخة تجريبية بلا خادم')}</h2><p>${tr('اللعب أونلاين يعمل في موقع اللعبة. اللعب على الجهاز ودوري البطولة متاحان هنا بالكامل.')}</p><button class="btn main" data-a="local">${tr('العب على هذا الجهاز')}</button></div></div>`);
+  if (!onlineOk) return show('online', head(tr('اللعب أونلاين')) + `<div class="page"><div class="empty"><h2>${tr('هذه نسخة تجريبية بلا خادم')}</h2><p>${tr('اللعب أونلاين يعمل في موقع اللعبة. اللعب على الجهاز ودوري البطولة متاحان هنا بالكامل.')}</p>${siteLink()}<button class="btn" data-a="local">${tr('العب على هذا الجهاز')}</button></div></div>`);
   if (pendingCode) { // وصل من رابط دعوة ولم يكتب اسمه بعد
     return show('invited', head(tr('دعوة للعب')) + `<div class="page"><form class="joinbox" data-f="join" novalidate><h2>${tr('دُعيت إلى الغرفة {0}', `<bdi>${pendingCode}</bdi>`)}</h2><label class="field">${tr('اسمك')}<input id="oname" maxlength="14" value="${esc(store.profile().name)}" placeholder="${tr('اكتب اسمك')}" autocomplete="nickname"></label><input id="code" type="hidden" value="${pendingCode}"><button class="btn main">${tr('ادخل الغرفة')}</button></form><button class="btn quiet" data-a="no-invite">${tr('ليس الآن')}</button></div>`);
   }
@@ -462,16 +479,22 @@ function onMe(m) {
   else if (screen === 'queue') { queued = null; onlineScreen(); loginDialog(); }
   if (me) { store.saveProfile({ name: me.name }); if (net) net.name = me.name; }
   else if (m.expired || m.deleted) { account.signOut(true); friends = null; if (m.deleted) { toast(tr('حُذف حسابك')); home(); } }
-  if (screen === 'home') home();
+  if (screen === 'home' || (me && screen === 'welcome')) home();
   if (screen === 'profile' && !document.activeElement?.matches('input')) profileScreen();
   if (screen === 'ranks') ranks();
   if (screen === 'friends') { if (me) drawFriends(); else home(); }
-  if (first && first.wins + first.draws + first.losses === 0 && freshLogin) { freshLogin = false; toast(tr('أهلاً {0}، معرّفك {1}', me.name, ltr(me.tag))); }
+  if (first && first.wins + first.draws + first.losses === 0 && freshLogin) {
+    if (freshLogin === 'new' && screen === 'home' && !dlg.open) accountCard();
+    else toast(tr('أهلاً {0}، معرّفك {1}', me.name, ltr(me.tag)));
+    freshLogin = false;
+  }
   const box = document.getElementById('payag');
   if (box) box.textContent = payagLine();
 }
 const payagLine = () => (me ? tr('رصيدك في التصنيف {0} Payag، ترتيبك {1}', me.payag, me.rank) : '');
-let freshLogin = false;
+let freshLogin = false; // 'new' = حساب أُنشئ الآن
+const accountCard = () => dialog(`<h2>${tr('حسابك جاهز')}</h2><dl class="acct"><div><dt>${tr('اسم الدخول')}</dt><dd><bdi>${esc(store.prefs().login)}</bdi></dd></div><div><dt>${tr('معرّفك')}</dt><dd dir="ltr">${esc(me.tag)}</dd></div></dl>
+  <p>${tr('ادخل بهذا الاسم وكلمة سرك من أي جهاز. أرسل معرّفك لأصدقائك ليضيفوك.')}</p><button class="btn main" data-a="close">${tr('ابدأ اللعب')}</button>`);
 
 function saveOnlineName() {
   const v = document.getElementById('oname').value.trim();
@@ -693,7 +716,18 @@ const A = {
     closeDialog(); home();
   },
   tab: (v) => { rankTab = v; openRanks(); },
-  login: () => loginDialog(), 'login-tab': (v) => { const then = afterLogin; loginDialog(loginWhy, v === 'new', document.getElementById('lname').value.trim()); afterLogin = then; },
+  login: (v) => {
+    if (account.enabled()) return loginDialog(undefined, v ? v === 'new' : undefined);
+    if (onlineOk) return toast(tr('الحسابات غير متاحة الآن. تحقق من الاتصال'));
+    dialog(`<h2>${tr('هذه نسخة تجريبية بلا خادم')}</h2><p>${tr('الحسابات واللعب أونلاين في موقع اللعبة.')}</p>${siteLink()}<button class="btn quiet" data-a="close">${tr('إغلاق')}</button>`);
+  },
+  'start-lang': async (v) => {
+    store.savePrefs({ lang: v, picked: true }); applyLang();
+    if (pendingCode) return start();
+    await Promise.race([ready, new Promise((r) => setTimeout(r, 3000))]);
+    if (screen !== 'lang' && screen !== 'welcome') return;
+    if (account.enabled() && !account.signedIn()) welcome(); else home();
+  }, 'login-tab': (v) => { const then = afterLogin; loginDialog(loginWhy, v === 'new', document.getElementById('lname').value.trim()); afterLogin = then; },
   peek: () => { const i = document.getElementById('lpass'), hide = i.type === 'text'; i.type = hide ? 'password' : 'text'; dlg.querySelector('[data-a=peek]').textContent = hide ? tr('إظهار') : tr('إخفاء'); },
   google: () => account.withGoogle().catch(() => toast(tr('تعذر فتح صفحة الدخول'))),
   signout: () => { account.signOut(); net?.send({ t: 'signout' }); me = friends = null; closeDialog(); home(); toast(tr('سجّلت الخروج')); },
@@ -728,7 +762,7 @@ const A = {
     : `<button class="btn" data-a="m-mute">${tr('كتم لاعب')}</button>`}<button class="btn" data-a="rules">${tr('القواعد')}</button><button class="btn" data-a="settings">${tr('الصوت واللغة والمظهر')}</button><button class="btn" data-a="${session ? 'm-home' : 'leave'}">${session ? tr('خروج إلى الرئيسية') : tr('مغادرة المباراة')}</button><button class="btn main" data-a="close">${tr('متابعة اللعب')}</button></div>`),
   settings: () => {
     const { sound, look, lang } = store.prefs();
-    dialog(`<h2>${tr('الإعدادات')}</h2><h3>${tr('اللغة')}</h3>${seg(tr('اللغة'), Object.entries(LANGS).map(([id, name]) => ['lang', id, name, id === lang]))}<h3>${tr('الصوت')}</h3>${seg(tr('الصوت'), [['sound', '1', tr('يعمل'), sound], ['sound', '', tr('صامت'), !sound]])}<h3>${tr('المظهر')}</h3>${seg(tr('المظهر'), [['look', 'auto', tr('حسب الجهاز'), look === 'auto'], ['look', 'light', tr('فاتح'), look === 'light'], ['look', 'dark', tr('داكن'), look === 'dark']])}<button class="btn main" data-a="close">${tr('تم')}</button>`);
+    dialog(`<h2>${tr('الإعدادات')}</h2><h3>${tr('اللغة')}</h3>${seg(tr('اللغة'), Object.entries(LANGS).map(([id, name]) => ['lang', id, name, id === lang]))}${screen === 'home' && !account.signedIn() ? `<h3>${tr('الحساب')}</h3><button class="btn" data-a="login">${tr('حساب جديد أو دخول')}</button>` : ''}<h3>${tr('الصوت')}</h3>${seg(tr('الصوت'), [['sound', '1', tr('يعمل'), sound], ['sound', '', tr('صامت'), !sound]])}<h3>${tr('المظهر')}</h3>${seg(tr('المظهر'), [['look', 'auto', tr('حسب الجهاز'), look === 'auto'], ['look', 'light', tr('فاتح'), look === 'light'], ['look', 'dark', tr('داكن'), look === 'dark']])}<button class="btn main" data-a="close">${tr('تم')}</button>`);
   },
   sound: (v) => { setSoundPref(!!v); A.settings(); },
   lang: (v) => {
@@ -785,7 +819,11 @@ const A = {
   },
   install: async () => {
     if (installEvt) { installEvt.prompt(); installEvt = null; return; }
-    dialog(`<h2>${tr('أضف اللعبة إلى شاشتك')}</h2><h3>iPhone</h3><p>${tr('افتح الموقع في Safari، اضغط زر المشاركة، ثم «إضافة إلى الشاشة الرئيسية».')}</p><h3>Android</h3><p>${tr('افتح الموقع في Chrome، افتح قائمة النقاط الثلاث، ثم «تثبيت التطبيق».')}</p><div class="row"><button class="btn main" data-a="close">${tr('تم')}</button></div>`);
+    const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+    const list = (l) => `<ol class="steps">${l.map((s) => `<li>${s}</li>`).join('')}</ol>`;
+    dialog(`<h2>${tr('أضف اللعبة إلى شاشتك')}</h2>${siteLink()}${android ? '' : `<h3>iPhone</h3>${list([tr('افتح اللعبة في Safari.'), `${tr('اضغط زر المشاركة. إن لم تره، اضغط النقاط الثلاث أولاً.')} ${icon('share')}`, tr('انزل في القائمة واختر «إضافة إلى الشاشة الرئيسية».'), tr('اضغط «إضافة».')])}
+    ${account.signedIn() ? '' : `<p class="hint">${tr('اللعبة المثبتة لا ترى أرقام من لعب بلا حساب في Safari. أنشئ حساباً أولاً، ثم ادخل به بعد التثبيت.')}</p>`}`}
+    ${ios ? '' : `<h3>Android</h3>${list([tr('افتح اللعبة في Chrome.'), tr('افتح قائمة النقاط الثلاث.'), tr('اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».')])}`}<div class="row"><button class="btn main" data-a="close">${tr('تم')}</button></div>`);
   },
   reload: () => { navigator.serviceWorker?.getRegistration().then((r) => r?.waiting ? r.waiting.postMessage('skip') : location.reload()); },
 };
@@ -850,12 +888,14 @@ if (!store.prefs().lang) store.savePrefs({ lang: pickLang() });
 applyLang();
 applyLook();
 const code = codeIn(location.search + location.hash);
-home();
-if (onlineOk && code) {
-  pendingCode = code;
-  if (store.profile().name) go({ t: 'join', code }); else onlineScreen();
+if (onlineOk && code) pendingCode = code;
+function start() {
+  home();
+  if (pendingCode) { if (store.profile().name) go({ t: 'join', code: pendingCode }); else onlineScreen(); }
 }
-account.init().then((r) => {
+if (store.prefs().picked) start(); else langScreen();
+const ready = account.init();
+ready.then((r) => {
   if (r.failed) toast(tr('لم يكتمل الدخول، حاول مرة أخرى'));
   freshLogin = !!r.fresh;
   if (r.ok && account.signedIn()) { if (net?.ready) authenticate(); else connect(); }

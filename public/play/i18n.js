@@ -2,6 +2,7 @@
 import { TABLE } from './lang.js';
 
 export const LANGS = { ar: 'العربية', fa: 'فارسی', en: 'English' };
+export const CHOOSE = { ar: 'اختر لغتك', fa: 'زبان خود را انتخاب کنید', en: 'Choose your language' }; // تُعرض الثلاث معاً قبل أول بداية
 const DICT = { en: new Map(TABLE.map((r) => [r[0], r[1]])), fa: new Map(TABLE.map((r) => [r[0], r[2]])) };
 let lang = 'ar';
 export const setLang = (l) => { lang = Object.hasOwn(LANGS, l) ? l : 'ar'; };

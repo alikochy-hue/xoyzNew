@@ -50,7 +50,6 @@ export const TABLE = [
   ['فريق {0}', 'Team {0}', 'تیم {0}'],
 
   // الرئيسية
-  ['أضف اسمك', 'Add your name', 'نامتان را بنویسید'],
   ['فوز', 'Wins', 'برد'],
   ['الإعدادات', 'Settings', 'تنظیمات'],
   ['متابعة المباراة المحفوظة', 'Continue saved match', 'ادامهٔ بازی ذخیره‌شده'],
@@ -128,7 +127,16 @@ export const TABLE = [
   ['حُذف حسابك', 'Your account was deleted', 'حساب شما حذف شد'],
   ['سجّلت الخروج', 'You signed out', 'از حساب خارج شدید'],
 
-  // الدخول
+  // أول فتح والدخول
+  ['سجّل حسابك', 'Set up your account', 'حساب خود را بسازید'],
+  ['إنشاء حساب', 'Create account', 'ساخت حساب'],
+  ['العب بلا حساب', 'Play without an account', 'بازی بدون حساب'],
+  ['بلا حساب', 'No account', 'بدون حساب'],
+  ['الحساب', 'Account', 'حساب'],
+  ['حسابك جاهز', 'Your account is ready', 'حساب شما آماده است'],
+  ['ادخل بهذا الاسم وكلمة سرك من أي جهاز. أرسل معرّفك لأصدقائك ليضيفوك.', 'Sign in on any device with this username and your password. Send your ID to friends so they can add you.', 'در هر دستگاهی با همین نام و رمز خود وارد شوید. شناسه‌تان را برای دوستان بفرستید تا شما را اضافه کنند.'],
+  ['الحسابات واللعب أونلاين في موقع اللعبة.', 'Accounts and online play are on the game website.', 'حساب و بازی آنلاین در سایت بازی است.'],
+  ['افتح موقع اللعبة', 'Open the game website', 'باز کردن سایت بازی'],
   ['الحساب يحفظ أرقامك وترتيبك العالمي وأصدقاءك، ويعمل على كل أجهزتك.', 'An account keeps your numbers, your world rank and your friends, and works on all your devices.', 'حساب، آمار، رتبهٔ جهانی و دوستان شما را نگه می‌دارد و روی همهٔ دستگاه‌هایتان کار می‌کند.'],
   ['حساب جديد', 'New account', 'حساب جدید'],
   ['لدي حساب', 'I have an account', 'حساب دارم'],
@@ -392,8 +400,14 @@ export const TABLE = [
   ['وجّه الكاميرا إلى رمز QR', 'Point the camera at the QR code', 'دوربین را رو به کد QR بگیرید'],
   ['تعذر تشغيل القارئ. اكتب الرمز بدلاً من ذلك', 'The scanner could not start. Type the code instead', 'اسکنر باز نشد. کد را بنویسید'],
   ['أضف اللعبة إلى شاشتك', 'Add the game to your home screen', 'بازی را به صفحهٔ اصلی گوشی اضافه کنید'],
-  ['افتح الموقع في Safari، اضغط زر المشاركة، ثم «إضافة إلى الشاشة الرئيسية».', 'Open the site in Safari, tap the Share button, then “Add to Home Screen”.', 'سایت را در Safari باز کنید، دکمهٔ اشتراک‌گذاری را بزنید و «افزودن به صفحهٔ اصلی» (Add to Home Screen) را انتخاب کنید.'],
-  ['افتح الموقع في Chrome، افتح قائمة النقاط الثلاث، ثم «تثبيت التطبيق».', 'Open the site in Chrome, open the three-dot menu, then “Install app”.', 'سایت را در Chrome باز کنید، منوی سه‌نقطه را بزنید و «نصب برنامه» (Install app) را انتخاب کنید.'],
+  ['افتح اللعبة في Safari.', 'Open the game in Safari.', 'بازی را در Safari باز کنید.'],
+  ['اضغط زر المشاركة. إن لم تره، اضغط النقاط الثلاث أولاً.', 'Tap the Share button. If you do not see it, tap the three dots first.', 'دکمهٔ اشتراک‌گذاری را بزنید. اگر آن را نمی‌بینید، اول سه‌نقطه را بزنید.'],
+  ['انزل في القائمة واختر «إضافة إلى الشاشة الرئيسية».', 'Scroll down and choose “Add to Home Screen”.', 'پایین بروید و «افزودن به صفحهٔ اصلی» (Add to Home Screen) را انتخاب کنید.'],
+  ['اضغط «إضافة».', 'Tap “Add”.', '«افزودن» (Add) را بزنید.'],
+  ['اللعبة المثبتة لا ترى أرقام من لعب بلا حساب في Safari. أنشئ حساباً أولاً، ثم ادخل به بعد التثبيت.', 'The installed game cannot see numbers you played in Safari without an account. Create an account first, then sign in after installing.', 'بازی نصب‌شده آماری را که بدون حساب در Safari داشته‌اید نمی‌بیند. اول حساب بسازید و پس از نصب با آن وارد شوید.'],
+  ['افتح اللعبة في Chrome.', 'Open the game in Chrome.', 'بازی را در Chrome باز کنید.'],
+  ['افتح قائمة النقاط الثلاث.', 'Open the three-dot menu.', 'منوی سه‌نقطه را باز کنید.'],
+  ['اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».', 'Choose “Install app” or “Add to Home screen”.', '«نصب برنامه» (Install app) یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.'],
 
   // الشخصيات (القائمة المعتمدة في data/characters.json)
   ['آزاد', 'Azad', 'آزاد'], ['كوروش', 'Kourosh', 'کوروش'], ['قباد', 'Qobad', 'قباد'], ['داريوش', 'Darius', 'داریوش'], ['أردشير', 'Ardeshir', 'اردشیر'],

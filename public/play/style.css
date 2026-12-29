@@ -45,8 +45,8 @@ button:disabled{opacity:.4;cursor:default}
 
 /* الرئيسية */
 .home{min-height:100%;display:flex;flex-direction:column;width:min(100%,520px);margin:auto;padding:10px 16px 16px;gap:10px}
-.hbar{display:flex;align-items:center;gap:12px}
-.me{display:flex;align-items:center;gap:10px;text-align:start;flex:1;min-height:44px}.me>span:last-child{display:grid;line-height:1.3}.me b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.me small{color:var(--dim);font-size:13px}
+.hbar{display:flex;align-items:center;gap:12px}.hbar .btn{width:auto;flex:none}.me{min-width:0}
+.me{display:flex;align-items:center;gap:10px;text-align:start;flex:1;min-height:44px}.me>span:last-child{display:grid;line-height:1.3;min-width:0}.me b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.me small{color:var(--dim);font-size:13px}
 .ava{width:44px;height:44px;flex:none;padding:8px;border-radius:12px;background:var(--card)}
 .stats{display:flex;gap:12px;color:var(--dim);font-size:13px;line-height:1.25}.stats>span{display:grid;justify-items:center}.stats b{color:var(--ink);font-size:16px}
 .hero{flex:1 1 250px;min-height:230px;display:flex;flex-direction:column;gap:12px;padding:6px 0}
@@ -208,3 +208,8 @@ dialog form{display:grid;gap:10px}
 .plays :is(summary,.none) span{flex:1;min-width:0}.plays small{flex:none;white-space:nowrap;color:var(--dim);font-size:14px;font-weight:400}.none{color:var(--dim);background:none;box-shadow:inset 0 0 0 1.5px var(--line)}
 .plays .pstats{padding:0 10px 10px}.plays .pstats>div{background:var(--bg)}
 [dir=ltr] .top .icon{transform:scaleX(-1)}
+/* أول فتح */
+.gate{min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:28px;width:min(100%,420px);margin:auto;padding:20px 16px 28px;text-align:center}
+.gate .seg{margin-bottom:auto}.gate .menu{margin-bottom:auto}.gate>.logo:first-child{margin-top:auto}.ask{display:grid;gap:6px;font-size:18px}.ask p[lang]{font-size:20px;font-weight:500}
+.acct{display:grid;gap:8px}.acct>div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--bg)}.acct dt{color:var(--dim)}.acct dd{font-weight:600;font-size:20px;user-select:text;-webkit-user-select:text}
+.steps{display:grid;gap:8px;counter-reset:s}.steps li{counter-increment:s;padding-inline-start:28px;position:relative}.steps li::before{content:counter(s);position:absolute;inset-inline-start:4px;font-weight:600;color:var(--dim)}.steps .icon{display:inline-block;vertical-align:-5px}

@@ -5,7 +5,7 @@ const want = pickLang();
 if (location.pathname === '/' && want !== 'ar') location.replace(`/${want}/`);
 document.querySelector('.langs').addEventListener('click', (e) => {
   const { lang } = e.target.dataset;
-  if (lang) try { localStorage.setItem('xoyz_prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('xoyz_prefs') ?? '{}'), lang })); } catch { /* التخزين ممنوع */ }
+  if (lang) try { localStorage.setItem('xoyz_prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('xoyz_prefs') ?? '{}'), lang, picked: true })); } catch { /* التخزين ممنوع */ }
 });
 document.querySelectorAll('[data-g]').forEach((e) => { e.innerHTML = [...e.dataset.g].map((s) => glyph(s)).join(''); });
 // لقطة من جولة: خماسي على القطر

@@ -4,6 +4,7 @@ import { net as saved } from './store.js';
 // فارغ = نفس الموقع. تطبيق الموبايل يضع هنا عنوان الخادم. "off" = نسخة بلا أونلاين.
 const conf = document.querySelector('meta[name="xoyz-server"]')?.content ?? '';
 export const available = conf !== 'off';
+export const site = document.querySelector('meta[name="xoyz-site"]')?.content ?? ''; // عنوان الموقع، في نسخة المعاينة وحدها
 export const base = () => conf || location.origin;
 const url = () => (conf || location.origin).replace(/^http/, 'ws') + '/ws';
 

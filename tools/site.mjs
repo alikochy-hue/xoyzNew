@@ -25,7 +25,7 @@ const TABLE = [
   ['ضد الروبوت', 'Against bots', 'در برابر ربات'], ['أربعة مستويات، بلا إنترنت', 'Four levels, no internet needed', 'چهار سطح، بدون اینترنت'],
   ['أونلاين تنشئ غرفة وترسل رابطها أو رمز QR، أو تجعلها عامة لينضم إليها أي لاعب.', 'Online, you create a room and send its link or QR code, or make it public so anyone can join.', 'در بازی آنلاین اتاق می‌سازید و لینک یا کد QR آن را می‌فرستید، یا آن را عمومی می‌کنید تا هر کسی بپیوندد.'],
   ['أضفها إلى شاشتك الرئيسية', 'Add it to your home screen', 'آن را به صفحهٔ اصلی گوشی اضافه کنید'],
-  ['افتح صفحة اللعبة في Safari.', 'Open the game page in Safari.', 'صفحهٔ بازی را در Safari باز کنید.'], ['اضغط زر المشاركة.', 'Tap the Share button.', 'دکمهٔ اشتراک‌گذاری را بزنید.'],
+  ['افتح صفحة اللعبة في Safari.', 'Open the game page in Safari.', 'صفحهٔ بازی را در Safari باز کنید.'], ['اضغط زر المشاركة. إن لم تره، اضغط النقاط الثلاث أولاً.', 'Tap the Share button. If you do not see it, tap the three dots first.', 'دکمهٔ اشتراک‌گذاری را بزنید. اگر آن را نمی‌بینید، اول سه‌نقطه را بزنید.'],
   ['اختر «إضافة إلى الشاشة الرئيسية».', 'Choose “Add to Home Screen”.', '«افزودن به صفحهٔ اصلی» (Add to Home Screen) را انتخاب کنید.'],
   ['افتح صفحة اللعبة في Chrome.', 'Open the game page in Chrome.', 'صفحهٔ بازی را در Chrome باز کنید.'], ['افتح قائمة النقاط الثلاث.', 'Open the three-dot menu.', 'منوی سه‌نقطه را باز کنید.'],
   ['اختر «تثبيت التطبيق».', 'Choose “Install app”.', '«نصب برنامه» (Install app) را انتخاب کنید.'],
