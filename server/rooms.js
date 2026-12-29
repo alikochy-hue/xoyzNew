@@ -1,10 +1,11 @@
 // الغرف واللاعبون. الخادم هو الحَكَم: يتحقق من كل حركة ويشغّل المؤقت والروبوت.
-import { randomBytes, randomInt } from 'node:crypto';
+// لا يستورد شيئاً من Node، ليعمل الملف نفسه لاحقاً داخل الهاتف في اللعب القريب بلا إنترنت (docs/nearby.md).
 import { MODES, LEAGUE_MODES, SYMBOLS, results } from '../public/play/shared/engine.js';
 import { Session, realClock, simulate } from '../public/play/shared/session.js';
 import * as League from '../public/play/shared/league.js';
 import { QUICK } from '../public/play/shared/chat.js';
 import { dress, isTheme, inTheme } from '../public/play/shared/themes.js';
+import { goodName, loginEmail, MIN_PASS, MAX_PASS } from '../public/play/shared/login.js';
 
 export const T = {
   lobbyGrace: 45_000,   // مهلة عودة المنقطع في غرفة الانتظار
@@ -24,7 +25,8 @@ const isLeague = (mode) => mode.startsWith('league');
 
 export const cleanName = (v) =>
   String(v ?? '').replace(/[\p{Cc}\p{Cf}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 14) || 'لاعب';
-const newId = () => randomBytes(9).toString('base64url');
+const newId = (n = 9) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, '-').replace(/\//g, '_');
+const newCode = () => String(10000 + crypto.getRandomValues(new Uint32Array(1))[0] % 90000);
 const emptySeat = () => ({ p: null, bot: 0, away: false, name: '', em: null });
 
 export class Lobby {
@@ -33,12 +35,13 @@ export class Lobby {
     this.rooms = new Map();
     this.players = new Map(); // token -> player
     this.queue = [];          // طابور التصنيف: { p, since }
+    this.signups = [];        // الحسابات المنشأة في الساعة الأخيرة: { ip, at }
   }
 
   connect(token, name, send) {
     let p = typeof token === 'string' ? this.players.get(token) : null;
     if (!p) {
-      p = { token: randomBytes(18).toString('base64url'), id: newId(), room: null, user: null };
+      p = { token: newId(18), id: newId(), room: null, user: null };
       this.players.set(p.token, p);
     }
     const old = p.send;
@@ -96,6 +99,19 @@ export class Lobby {
         p.user = await db.login(uid, p.name);
         if (p.name !== p.user.name) { p.name = p.user.name; p.room?.renamed(p); }
         p.send?.({ t: 'me', me: p.user });
+      });
+      case 'signup': return this.ask(p, async (db) => {
+        const reply = (code) => p.send?.({ t: 'signup', code });
+        if (!goodName(m.name) || typeof m.pass !== 'string' || m.pass.length < MIN_PASS || m.pass.length > MAX_PASS) return reply('bad');
+        const now = this.clock.now(); // حد لإنشاء الحسابات من شبكة واحدة ومن الجميع
+        this.signups = this.signups.filter((x) => now - x.at < 3_600_000);
+        if (this.signups.length >= 200 || this.signups.filter((x) => x.ip === p.ip).length >= 10) return reply('slow');
+        const mark = { ip: p.ip, at: now };
+        this.signups.push(mark); // قبل الانتظار، فلا تتجاوز الحدَّ طلبات متزامنة
+        let code;
+        try { code = await db.signup(await loginEmail(m.name), m.pass); }
+        finally { if (code !== 'ok') this.signups = this.signups.filter((x) => x !== mark); }
+        reply(code);
       });
       case 'signout': this.unqueue(p); p.user = null; p.send?.({ t: 'me', me: null }); return;
       case 'delete-account': return this.ask(p, async (db) => {
@@ -215,7 +231,7 @@ export class Room {
   // tables: المباريات الجارية. واحدة عادةً، واثنتان معاً في دور مجموعات الدوري.
   // كل طاولة: { mid, session, seats: [أرقام مقاعد الغرفة], type, index, seq, done }
   constructor(lobby, mode, isPublic, ranked = null) {
-    do this.code = String(randomInt(10000, 100000)); while (lobby.rooms.has(this.code));
+    do this.code = newCode(); while (lobby.rooms.has(this.code));
     lobby.rooms.set(this.code, this);
     Object.assign(this, { lobby, clock: lobby.clock, mode, public: isPublic, listed: false, theme: 'classic', ranked: !!ranked, phase: 'lobby', seats: [], spectators: new Set(), tables: [], league: null, forfeit: null, votes: new Set(), timers: {}, host: null });
     this.resize(mode);

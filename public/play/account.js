@@ -1,10 +1,12 @@
-// الدخول عبر Supabase Auth مباشرة: Google أو رابط يصل بالبريد. بلا مكتبات.
+// الدخول عبر Supabase Auth مباشرة: اسم وكلمة سر، أو Google إن كان مفعّلاً في المشروع. بلا مكتبات.
 import { auth as saved } from './store.js';
 import { base, available } from './net.js';
+import { loginEmail } from './shared/login.js';
 
-let conf = null;
+let conf = null, google = false;
 export const enabled = () => !!conf;
 export const signedIn = () => !!saved.load();
+export const hasGoogle = () => google;
 
 const api = async (path, { body, jwt, method = 'POST' } = {}) => {
   const res = await fetch(`${conf.url}/auth/v1/${path}`, {
@@ -17,11 +19,12 @@ const api = async (path, { body, jwt, method = 'POST' } = {}) => {
 const keep = (s) => saved.save({ access: s.access_token, refresh: s.refresh_token, until: Date.now() + (Number(s.expires_in) || 3600) * 1000 });
 const here = () => location.origin + location.pathname;
 
-// يقرأ الإعداد من الخادم، ويلتقط العودة من Google أو من رابط البريد.
+// يقرأ الإعداد من الخادم، ويلتقط العودة من Google.
 export async function init() {
   if (!available) return { ok: false };
   try { conf = (await (await fetch(base() + '/api/config')).json()).auth; } catch { return { ok: false }; }
   if (!conf) return { ok: false };
+  api('settings', { method: 'GET' }).then((s) => { google = !!s?.external?.google; }, () => {});
   const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
   const failed = q.get('error') || h.get('error');
   try {
@@ -32,23 +35,23 @@ export async function init() {
       keep(await api('token?grant_type=pkce', { body: { auth_code: q.get('code'), code_verifier: verifier } }));
       return { ok: true, fresh: true };
     }
-    if (h.get('access_token')) {
-      keep(Object.fromEntries(h)); history.replaceState(null, '', here());
-      return { ok: true, fresh: true };
-    }
   } catch { return { ok: true, failed: true }; }
   if (failed) { history.replaceState(null, '', here()); return { ok: true, failed: true }; }
   return { ok: true };
 }
 
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-export async function google() {
+export async function withGoogle() {
   const verifier = b64(crypto.getRandomValues(new Uint8Array(48)));
   localStorage.setItem('xoyz_pkce', verifier);
   const challenge = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   location.href = `${conf.url}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(here())}&code_challenge=${challenge}&code_challenge_method=s256`;
 }
-export const email = (address) => api('otp?redirect_to=' + encodeURIComponent(here()), { body: { email: address, create_user: true } });
+// يعيد true عند الدخول، وfalse إن كان الاسم أو كلمة السر خطأ.
+export async function withPassword(name, password) {
+  try { keep(await api('token?grant_type=password', { body: { email: await loginEmail(name), password } })); return true; }
+  catch (e) { if (e.status === 400) return false; throw e; }
+}
 
 // رمز صالح للخادم، يُجدَّد عند اقتراب انتهائه. الانقطاع المؤقت لا يُخرج اللاعب من حسابه.
 export async function token() {

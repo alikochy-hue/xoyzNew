@@ -33,6 +33,8 @@ npm start
 | `public/play/account.js` | الدخول عبر Supabase |
 | `server/rooms.js` | الغرف والتصنيف والدوري أونلاين |
 | `server/db.js` و`supabase/schema.sql` | حفظ الحسابات والترتيب |
+| `supabase/functions/xoyz` | الدالة التي ينفذ بها خادم Cloudflare عمليات القاعدة بلا مفتاح سري |
+| `docs/nearby.md` | أساس اللعب القريب بلا إنترنت (لاحقاً) |
 
 ## بعد أي تعديل داخل `public/play`
 

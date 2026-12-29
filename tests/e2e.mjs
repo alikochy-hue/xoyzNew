@@ -18,7 +18,8 @@ let base, stop;
 if (process.env.CF) {
   const port = 8700 + Math.floor(Math.random() * 200);
   base = `http://localhost:${port}`;
-  const dev = spawn('node_modules/.bin/wrangler', ['dev', '--port', port, '--inspector-port', port + 300, '--persist-to', `.wrangler/e2e-${port}`, '--var', `SUPABASE_URL:${sb.url}`, '--var', `SUPABASE_PUBLISHABLE_KEY:${PUBLIC}`, '--var', `SUPABASE_SECRET_KEY:${SECRET}`],
+  sb.useEdge(base + '/api/key'); // نفس دالة Supabase المنشورة، وتطلب المفتاح من الخادم المحلي
+  const dev = spawn('node_modules/.bin/wrangler', ['dev', '--port', port, '--inspector-port', port + 300, '--persist-to', `.wrangler/e2e-${port}`, '--var', `SUPABASE_URL:${sb.url}`, '--var', `SUPABASE_PUBLISHABLE_KEY:${PUBLIC}`],
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: process.env.DEBUG ? 'inherit' : 'ignore' });
   stop = () => dev.kill();
   for (let i = 0; i < 60; i++) { if (await fetch(base + '/health').then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 500)); }
@@ -35,7 +36,7 @@ const device = async (w, h, opts = {}) => {
   const c = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block', bypassCSP: !!process.env.CF, ...opts });
   const p = await c.newPage(); p.setDefaultTimeout(8000);
   p.on('pageerror', (e) => errors.push(e.message));
-  p.on('console', (m) => m.type() === 'error' && !(c.offline && /ERR_(INTERNET_DISCONNECTED|FAILED)/.test(m.text())) && errors.push(m.text()));
+  p.on('console', (m) => m.type() === 'error' && !errors.expect?.test(m.text()) && !(c.offline && /ERR_(INTERNET_DISCONNECTED|FAILED)/.test(m.text())) && errors.push(m.text()));
   p.on('requestfailed', (r) => process.env.DEBUG && console.log('فشل', r.method(), r.url().slice(0, 120), r.failure()?.errorText));
   return p;
 };
@@ -160,13 +161,20 @@ const parts = {
     await act(a, 'leave'); await act(a, 'profile'); await shot(a, 'profile'); await act(a, 'delete-account'); await act(a, 'yes'); await a.getByText('حُذف حسابك').waitFor();
     assert.equal(await a.evaluate(() => localStorage.getItem('xoyz_auth')), null);
   },
-  async 'رابط البريد يُدخل اللاعب'() {
-    const p = await device(390, 844);
-    await p.goto(base + '/play/'); await p.locator('[data-a=friends]').click(); await p.fill('#mail', 'm1@t.io'); await p.locator('dialog form .btn').click();
-    await p.getByText('افتح بريدك').waitFor();
-    const s = await sb.issue(sb.mails.at(-1).email);
-    await p.goto('about:blank'); await p.goto(`${sb.mails.at(-1).to}#access_token=${s.access_token}&refresh_token=${encodeURIComponent(s.refresh_token)}&expires_in=3600&token_type=bearer&type=magiclink`);
-    await p.getByText('أهلاً').waitFor(); assert.ok(!(await p.evaluate(() => location.href)).includes('token'));
+  async 'حساب باسم وكلمة سر: إنشاء، واسم محجوز، ودخول من جهاز آخر'() {
+    const a = await device(390, 844), b = await device(360, 640);
+    const fill = async (p, name, pass) => { await p.fill('#lname', name); await p.fill('#lpass', pass); await p.locator('[data-f=login] .btn.main').click(); };
+    const open = async (p) => { await p.goto(base + '/play/'); await p.locator('[data-a=friends]').click(); await p.locator('#lname').waitFor(); };
+    await open(a); await act(a, 'peek'); await a.fill('#lname', 'هێڤی'); await a.fill('#lpass', 'gul-1234'); await shot(a, 'signup');
+    await fill(a, 'هێڤی', '123'); await a.getByText('خانات على الأقل').waitFor();
+    await fill(a, 'هێڤی', 'gul-1234'); await a.getByText('أهلاً هێڤی').waitFor(); await a.locator('#ftag').waitFor(); // عاد إلى ما طلبه
+    await open(b); await fill(b, 'هێڤی', 'another1'); await b.getByText('محجوز').waitFor();
+    await b.locator('[data-a=login-tab][data-v=old]').click(); assert.equal(await b.inputValue('#lname'), 'هێڤی'); await shot(b, 'login-old');
+    errors.expect = /400/; await fill(b, 'هێڤی', 'wrong-pass'); await b.getByText('غير صحيحة').waitFor();
+    await fill(b, 'هێڤی', 'gul-1234'); await b.locator('#ftag').waitFor();
+    const tag = (p) => p.locator('.me small').first().textContent();
+    await act(a, 'home'); await act(b, 'home'); assert.equal(await tag(a), await tag(b));
+    await act(b, 'profile'); await act(b, 'signout'); await act(b, 'profile'); await act(b, 'login'); assert.equal(await b.locator('[data-f=login]').getAttribute('data-new'), '');
   },
   async 'الأعلام: غرفة عامة، ومسح QR بالكاميرا، ورموز لا تتكرر'() {
     const a = await device(390, 844), b = await device(390, 844), c = await device(390, 844);

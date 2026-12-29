@@ -20,33 +20,25 @@
 1. في https://supabase.com أنشئ مشروعاً. كلمة مرور القاعدة: استعمل الزر الذي يولّدها، واحفظها عندك. اللعبة لا تحتاجها.
 2. افتح **SQL Editor**، والصق محتوى `supabase/schema.sql` كاملاً، ثم **Run**.
 
-### ب. روابط الدخول
-في **Authentication** ثم **URL Configuration**:
-- **Site URL:** رابط موقعك متبوعاً بـ `/play/`
-- **Redirect URLs:** أضف الرابط نفسه، مثل `https://xoyz.اسمك.workers.dev/play/`
+### ب. ربط الخادم (Cloudflare)
+لا يلزم مفتاح سري. الخادم يولّد مفتاح توقيع بنفسه وينشر نصفه العام في `/api/key`، ودالة Supabase لا تقبل إلا الطلبات الموقّعة به.
 
-### ج. الدخول بحساب Google
-1. في https://console.cloud.google.com أنشئ مشروعاً، ثم افتح **Google Auth Platform** واملأ اسم التطبيق وبريدك. رابط الخصوصية: موقعك متبوعاً بـ `/privacy.html`.
-2. أنشئ **OAuth client** من نوع **Web application**.
-3. في **Authorized redirect URIs** الصق عنوان Callback الظاهر في Supabase، داخل **Authentication** ثم **Providers** ثم **Google**.
+1. انشر الدالة `supabase/functions/xoyz` بلا تحقق JWT، لأنها تتحقق من التوقيع بنفسها: `supabase functions deploy xoyz --no-verify-jwt`. إن كان موقعك على عنوان آخر فغيّر `keyUrl` في `index.ts` أولاً.
+2. اكتب `SUPABASE_URL` و`SUPABASE_PUBLISHABLE_KEY` في `wrangler.jsonc`. كلاهما عام.
+3. عنوان Supabase مذكور أيضاً في `public/_headers`.
+
+خادم Node (`npm start` أو Docker) يتصل بالقاعدة مباشرة، فيحتاج فوقهما `SUPABASE_SECRET_KEY` في متغيرات البيئة. **هذا المفتاح يفتح قاعدة البيانات كلها**، فلا تكتبه في المستودع أو في أي محادثة.
+
+### ج. الدخول
+اللاعب ينشئ حسابه باسم وكلمة سر، بلا بريد. لا يوجد استرجاع لكلمة السر. تغييرها لمن نسيها يتم من صاحب المشروع.
+
+### د. الدخول بحساب Google (اختياري)
+يظهر زره في اللعبة وحده بعد تفعيله في Supabase.
+1. في Supabase، داخل **Authentication** ثم **URL Configuration**، ضع رابط موقعك متبوعاً بـ `/play/` في **Site URL** و**Redirect URLs**.
+2. في https://console.cloud.google.com أنشئ مشروعاً، ثم افتح **Google Auth Platform** واملأ اسم التطبيق وبريدك. رابط الخصوصية: موقعك متبوعاً بـ `/privacy.html`.
+3. أنشئ **OAuth client** من نوع **Web application**، وفي **Authorized redirect URIs** الصق عنوان Callback الظاهر في Supabase، داخل **Authentication** ثم **Providers** ثم **Google**.
 4. انسخ **Client ID** و**Client Secret** إلى الصفحة نفسها في Supabase، وفعّل المزود.
 5. انشر التطبيق من صفحة **Audience** في Google. ما دام في وضع Testing لا يدخل إلا من تضيفهم يدوياً.
-
-### د. الدخول برابط البريد (اختياري)
-البريد المدمج في Supabase يرسل إلى أعضاء مشروعك فقط، وبحد رسالتين في الساعة. ليصل إلى أصدقائك اربط خدمة SMTP من إعدادات البريد في **Authentication**. حتى ذلك الحين يدخلون بحساب Google.
-
-### هـ. ربط الخادم
-من **Project Settings** ثم **API Keys** في Supabase، انسخ المفتاح السري. في Cloudflare افتح `xoyz` ثم **Settings** ثم **Variables and Secrets**، وأضفه بنوع **Secret**. العنوان والمفتاح العام موجودان في `wrangler.jsonc`:
-
-| المتغير | القيمة |
-| --- | --- |
-| `SUPABASE_URL` | عنوان المشروع، مثل `https://abcd.supabase.co` |
-| `SUPABASE_PUBLISHABLE_KEY` | المفتاح العام، يبدأ بـ `sb_publishable_` |
-| `SUPABASE_SECRET_KEY` | المفتاح السري، يبدأ بـ `sb_secret_` |
-
-**المفتاح السري يفتح قاعدة البيانات كلها.** ضعه في صفحة Secrets فقط، ولا تكتبه في المستودع أو في أي محادثة.
-
-بعد الحفظ يظهر زر **الأصدقاء** في الشاشة الرئيسية للعبة.
 
 الخطة المجانية في Supabase توقف المشروع بعد 7 أيام من قلة النشاط، وتعيد تشغيله من لوحتها. الغرف تبقى تعمل أثناء ذلك.
 

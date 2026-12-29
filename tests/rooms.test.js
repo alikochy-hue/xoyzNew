@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Lobby, T, cleanName } from '../server/rooms.js';
@@ -180,4 +181,13 @@ test('دوري الثلاثة أونلاين: مباراة واحدة كل مر�
   assert.equal(room.phase, 'over'); assert.ok(seen >= 8 * 25);
   assert.equal(us[1].room.league.matches.filter((m) => m.score).length, 6);
   assert.deepEqual(us[1].room.league.players.map((p) => p.em), ['rma', 'juv', 'bar']);
+});
+test('الغرف تعمل خارج الخادم: لا تستورد شيئاً من Node (docs/nearby.md)', () => {
+  const seen = new Set(), walk = (u) => {
+    if (seen.has(u.href)) return; seen.add(u.href);
+    const s = readFileSync(u, 'utf8'); assert.doesNotMatch(s, /\bprocess\./, u.pathname);
+    for (const [, dep] of s.matchAll(/^(?:import|export)[^'\n]*from '([^']+)'/gm)) { assert.match(dep, /^\./, `${u.pathname}: ${dep}`); walk(new URL(dep, u)); }
+  };
+  for (const f of ['../server/rooms.js', '../server/conn.js']) walk(new URL(f, import.meta.url));
+  assert.ok(seen.size >= 7);
 });

@@ -49,9 +49,10 @@ export function createServer({ supabase = null, ...options } = {}) {
   const server = http.createServer(serveWith(config, headersFor(config)));
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 10_000 });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.alive = true;
     const conn = attach(lobby, {
+      ip: req.socket.remoteAddress,
       send: (text) => { if (ws.readyState === ws.OPEN) ws.send(text); },
       close: (code, why) => ws.close(code, why),
     });

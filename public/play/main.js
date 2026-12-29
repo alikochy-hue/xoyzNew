@@ -11,6 +11,7 @@ import { qrcode } from './vendor/qrcode.js';
 import { sfx, setSound, unlock } from './audio.js';
 import * as store from './store.js';
 import * as account from './account.js';
+import { goodName, MIN_PASS, MAX_PASS } from './shared/login.js';
 
 const app = document.getElementById('app');
 const dlg = document.getElementById('dialog');
@@ -148,20 +149,52 @@ function profileDialog() {
   ${me ? '<div class="row"><button class="btn quiet" data-a="signout">تسجيل الخروج</button><button class="btn quiet" data-a="delete-account">حذف الحساب</button></div>'
     : account.enabled() ? '<button class="btn" data-a="login">تسجيل الدخول للتصنيف العالمي</button>' : ''}`);
 }
-function loginDialog(why = 'الحساب يحفظ رصيد Payag وترتيبك العالمي وأصدقاءك، ويعمل على كل أجهزتك.') {
-  dialog(`<h2>تسجيل الدخول</h2><p>${why}</p><button class="btn main" data-a="google">المتابعة بحساب Google</button>
-  <form data-f="email" novalidate><label class="field">أو برابط يصلك بالبريد<input id="mail" type="email" dir="ltr" autocomplete="email" placeholder="name@example.com"></label><button class="btn">أرسل رابط الدخول</button></form>
+// أول مرة على هذا الجهاز نعرض «حساب جديد»، وبعدها «دخول».
+let loginWhy, signing = null;
+function loginDialog(why = 'الحساب يحفظ رصيد Payag وترتيبك العالمي وأصدقاءك، ويعمل على كل أجهزتك.', fresh = !store.prefs().login, name = store.prefs().login ?? store.profile().name) {
+  loginWhy = why; signing = null; afterLogin = null;
+  dialog(`<h2>${fresh ? 'حساب جديد' : 'تسجيل الدخول'}</h2><p>${why}</p>
+  <div class="seg"><button class="${fresh ? 'on' : ''}" data-a="login-tab" data-v="new">حساب جديد</button><button class="${fresh ? '' : 'on'}" data-a="login-tab" data-v="old">لدي حساب</button></div>
+  <form data-f="login" data-new="${fresh ? 1 : ''}" novalidate><label class="field">اسم الدخول<input id="lname" maxlength="14" value="${esc(name)}" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+  <label class="field">كلمة السر<span class="peek"><input id="lpass" type="password" dir="ltr" maxlength="${MAX_PASS}" autocomplete="${fresh ? 'new' : 'current'}-password"><button type="button" class="btn" data-a="peek">إظهار</button></span></label>
+  <p class="hint">${fresh ? `${MIN_PASS} خانات أو أكثر. احفظها عندك، فلا يمكن استرجاعها بالبريد.` : 'الاسم وكلمة السر اللذان أنشأت بهما حسابك.'}</p>
+  <button class="btn main">${fresh ? 'أنشئ الحساب' : 'دخول'}</button></form>
+  ${account.hasGoogle() ? '<button class="btn" data-a="google">المتابعة بحساب Google</button>' : ''}
   <button class="btn quiet" data-a="close">ليس الآن</button>`);
 }
-const needAccount = (why) => {
+const loginBusy = (on) => { const b = dlg.querySelector('[data-f=login] .btn.main'); if (b) b.disabled = on; };
+async function logIn(name, pass) {
+  try {
+    if (!await account.withPassword(name, pass)) { loginBusy(false); return toast('الاسم أو كلمة السر غير صحيحة'); }
+  } catch (e) { loginBusy(false); return toast(e.status === 429 ? 'محاولات كثيرة، انتظر دقيقة' : 'تعذر الدخول، تحقق من الاتصال'); }
+  store.savePrefs({ login: name });
+  if (!store.profile().name) store.saveProfile({ name });
+  freshLogin = true;
+  closeDialog();
+  connect();
+  net.name = store.profile().name;
+  if (net.ready) { net.send({ t: 'name', name: net.name }); authenticate(); }
+  const then = afterLogin; afterLogin = null; then?.();
+}
+// رد الخادم على إنشاء الحساب.
+function onSignup(code) {
+  const s = signing; signing = null;
+  if (!s) return;
+  if (code === 'ok') return logIn(s.name, s.pass);
+  loginBusy(false);
+  toast({ taken: 'الاسم محجوز، جرّب اسماً آخر أو أضف إليه رقماً', weak: 'كلمة السر سهلة، اختر أصعب منها', slow: 'أُنشئت حسابات كثيرة، حاول بعد ساعة' }[code] ?? 'تحقق من الاسم وكلمة السر');
+}
+// then: ما كان يريده اللاعب، يُكمَل بعد الدخول.
+let afterLogin = null;
+const needAccount = (why, then) => {
   if (!account.enabled()) { toast('الحسابات غير متاحة الآن. تحقق من الاتصال'); return false; }
-  if (!me && !account.signedIn()) { loginDialog(why); return false; }
+  if (!me && !account.signedIn()) { loginDialog(why); afterLogin = then; return false; }
   return true;
 };
 
 // ---------- الأصدقاء ----------
 function friendsScreen() {
-  if (!needAccount('سجّل الدخول لتضيف أصدقاءك بمعرّفهم وتدعوهم إلى غرفتك.')) return;
+  if (!needAccount('سجّل الدخول لتضيف أصدقاءك بمعرّفهم وتدعوهم إلى غرفتك.', friendsScreen)) return;
   withAccount({ t: 'friends' });
   drawFriends();
 }
@@ -440,6 +473,8 @@ function onNet(m) {
     return;
   }
   if (m.t === 'error' && ['noroom', 'full'].includes(m.code) && !remote?.msg) { pendingCode = null; clearLink(); if (screen === 'invited') onlineScreen(); }
+  if (m.t === 'signup') return onSignup(m.code);
+  if (m.t === 'error' && signing) { signing = null; loginBusy(false); }
   if (m.t === 'error') return toast({ noroom: 'لا توجد غرفة بهذا الرمز', full: 'الغرفة ممتلئة', busy: 'الخادم مزدحم، حاول لاحقاً', taken: 'اختاره لاعب آخر', empty: 'أكمل المقاعد بأصدقاء أو روبوتات أولاً', crowded: 'عدد اللاعبين أكبر من هذا الوضع', slow: 'محاولات كثيرة، انتظر دقيقة', login: 'سجّل الدخول أولاً', nodb: 'الحسابات غير مفعّلة على هذا الخادم', notag: 'لا يوجد لاعب بهذا المعرّف', dbfail: 'تعذر الوصول إلى الحسابات، حاول بعد قليل', notsaved: 'لم تُحفظ نتيجة التصنيف بسبب عطل في الخادم' }[m.code] ?? 'حدث خطأ');
   if (m.t === 'left') { if (remote) remote.msg = null; clearLink(); if (m.kicked) toast('أخرجك المضيف من الغرفة'); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
   if (m.t === 'chat') { if (!muted.has(m.from) && remote?.msg) { bubble(m); sfx('chat'); } return; }
@@ -604,7 +639,9 @@ const A = {
     closeDialog(); home();
   },
   tab: (v) => { rankTab = v; openRanks(); },
-  login: () => loginDialog(), google: () => account.google().catch(() => toast('تعذر فتح صفحة الدخول')),
+  login: () => loginDialog(), 'login-tab': (v) => { const then = afterLogin; loginDialog(loginWhy, v === 'new', document.getElementById('lname').value.trim()); afterLogin = then; },
+  peek: () => { const i = document.getElementById('lpass'), hide = i.type === 'text'; i.type = hide ? 'password' : 'text'; dlg.querySelector('[data-a=peek]').textContent = hide ? 'إظهار' : 'إخفاء'; },
+  google: () => account.withGoogle().catch(() => toast('تعذر فتح صفحة الدخول')),
   signout: () => { account.signOut(); net?.send({ t: 'signout' }); me = friends = null; closeDialog(); home(); toast('سجّلت الخروج'); },
   'delete-account': async () => { if (await ask('حذف الحساب نهائياً؟', 'يُحذف رصيد Payag وترتيبك وأصدقاؤك من الخادم، ولا يمكن استرجاعها.', 'احذف حسابي')) net.send({ t: 'delete-account', tag: me.tag }); },
   friends: friendsScreen, befriend: (v) => net.send({ t: 'befriend', tag: v }), unfriend: (v) => net.send({ t: 'unfriend', tag: v }),
@@ -613,7 +650,7 @@ const A = {
     net.send({ t: 'invite', tag: v });
   },
   'join-invite': (v) => { closeDialog(); if (session) home(); go({ t: 'join', code: v }); },
-  ranked: () => { if (!needAccount('مباريات التصنيف تحتاج حساباً لحفظ رصيد Payag.')) return; withAccount({ t: 'ranked' }); remote.msg = null; queueScreen(); },
+  ranked: () => { if (!needAccount('مباريات التصنيف تحتاج حساباً لحفظ رصيد Payag.', A.ranked)) return; withAccount({ t: 'ranked' }); remote.msg = null; queueScreen(); },
   unranked: () => { net?.send({ t: 'unranked' }); queued = null; onlineScreen(); },
   mode: (v) => { readSetup(); setup.mode = v; if (setup.me >= seatCount(v)) setup.me = null; drawSetup(); },
   theme: (v) => { readSetup(); setup.theme = v; dressSetup(); drawSetup(); },
@@ -712,12 +749,17 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target.dataset.f;
   if (f === 'friend') { const v = document.getElementById('ftag').value.trim(); if (!/^#?[a-z0-9]{5}$/i.test(v)) return toast('المعرّف 5 خانات، مثل #XZ892'); document.getElementById('ftag').value = ''; return net.send({ t: 'befriend', tag: v }); }
-  if (f === 'email') {
-    const v = document.getElementById('mail').value.trim(), b = e.target.querySelector('button');
-    if (!/^\S+@\S+\.\S+$/.test(v)) return toast('اكتب بريداً صحيحاً');
-    b.disabled = true;
-    return account.email(v).then(() => dialog(`<h2>افتح بريدك</h2><p>أرسلنا رابط الدخول إلى <b dir="ltr">${esc(v)}</b>. افتحه على هذا الجهاز.</p><div class="row"><button class="btn main" data-a="close">تم</button></div>`))
-      .catch((err) => { b.disabled = false; toast(err.status === 429 ? 'أُرسلت رسائل كثيرة، حاول لاحقاً أو ادخل بحساب Google' : 'تعذر إرسال الرابط، جرّب الدخول بحساب Google'); });
+  if (f === 'login') {
+    const name = document.getElementById('lname').value.trim(), pass = document.getElementById('lpass').value;
+    if (!goodName(name)) return toast('اكتب اسم دخول من حرفين إلى 14، بلا رموز');
+    if (pass.length < MIN_PASS) return toast(`كلمة السر ${MIN_PASS} خانات على الأقل`);
+    loginBusy(true);
+    if (!e.target.dataset.new) return logIn(name, pass);
+    signing = { name, pass };
+    connect();
+    const mine = signing;
+    setTimeout(() => { if (signing === mine) { signing = null; loginBusy(false); toast('تعذر الاتصال، حاول مرة أخرى'); } }, 15000);
+    return net.send({ t: 'signup', name, pass });
   }
   if (f !== 'join' || !saveOnlineName()) return;
   const code = document.getElementById('code').value.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).trim();

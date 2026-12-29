@@ -4,11 +4,13 @@ import { Lobby, T } from '../server/rooms.js';
 import { connectDb } from '../server/db.js';
 import { fakeSupabase, SECRET, PUBLIC } from './fake-supabase.js';
 import { FakeClock, seeded } from './helpers.js';
+import { makeHandler } from '../supabase/functions/xoyz/handler.js';
+import { loginEmail } from '../public/play/shared/login.js';
 
 let sb; before(async () => { sb = await fakeSupabase(); }); after(() => sb.close());
 const world = () => {
   const clock = new FakeClock(), logs = [];
-  const lobby = new Lobby({ clock, rng: seeded(5), db: connectDb({ url: sb.url, secret: SECRET }), log: (...a) => logs.push(a.join(' ')) });
+  const lobby = new Lobby({ clock, rng: seeded(5), db: connectDb({ url: sb.url, publicKey: PUBLIC, secret: SECRET }), log: (...a) => logs.push(a.join(' ')) });
   const user = async (name, email) => {
     const inbox = [], send = (m) => m && inbox.push(m), p = lobby.connect(null, name, send);
     const u = { p, inbox, do: (t, x = {}) => lobby.handle(p, { t, ...x }), of: (t) => inbox.filter((m) => m.t === t).at(-1), drop: () => lobby.disconnect(p, send), get room() { return u.of('room'); } };
@@ -29,6 +31,40 @@ test('رمز دخول مزور مرفوض', async () => {
   const { user } = world(), a = await user('x');
   await a.do('auth', { jwt: 'مزور' }); assert.equal(a.of('me').me, null); assert.equal(a.p.user, null);
   a.do('ranked'); assert.equal(a.of('error').code, 'login');
+});
+test('حساب باسم وكلمة سر: إنشاء ودخول، والاسم محجوز مهما اختلفت لوحة المفاتيح', async () => {
+  const { user, logs } = world(), a = await user('علي'), pass = 'سر-طويل-1';
+  await a.do('signup', { name: 'أحمد ٧', pass }); assert.equal(a.of('signup').code, 'ok');
+  await a.do('signup', { name: 'احمد 7', pass: 'xxxxxxx' }); assert.equal(a.of('signup').code, 'taken');
+  for (const bad of [{ name: 'أ', pass }, { name: '<b>', pass }, { name: 'سليم', pass: '123' }, { name: 'سليم' }, { pass }]) { await a.do('signup', bad); assert.equal(a.of('signup').code, 'bad'); }
+  const enter = async (name, password) => (await fetch(sb.url + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: PUBLIC }, body: JSON.stringify({ email: await loginEmail(name), password }) }));
+  assert.equal((await enter('احمد 7', 'غلط')).status, 400);
+  await a.do('auth', { jwt: (await (await enter('آحمد 7', pass)).json()).access_token });
+  assert.equal(a.of('me').me.name, 'علي'); assert.ok(!logs.join().includes(pass));
+});
+test('إنشاء الحسابات محدود: 10 في الساعة من شبكة واحدة', async () => {
+  const { user, clock } = world(), tryOne = async (i, ip) => { const u = await user('x'); u.p.ip = ip; await u.do('signup', { name: 'لاعب' + i, pass: '123456' }); return u.of('signup').code; };
+  assert.deepEqual(new Set(await Promise.all(Array.from({ length: 10 }, (_, i) => tryOne(i, 'A')))), new Set(['ok']));
+  assert.equal(await tryOne(11, 'A'), 'slow'); assert.equal(await tryOne(12, 'B'), 'ok');
+  clock.advance(3_600_001); assert.equal(await tryOne(13, 'A'), 'ok');
+});
+test('دالة Supabase تقبل توقيع الخادم وحده', async () => {
+  const pair = () => crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  let served = await pair(), good = served; const other = await pair();
+  const real = globalThis.fetch, hit = [];
+  const fetch = async (u, o) => { if (u !== 'https://game/api/key') return real(u, o); hit.push(1); return Response.json(await crypto.subtle.exportKey('jwk', served.publicKey)); };
+  const h = makeHandler({ url: sb.url, secret: SECRET, keyUrl: 'https://game/api/key', fetch });
+  const ask = async (k, op, args = {}, { time = Date.now(), tamper = '' } = {}) => {
+    const body = JSON.stringify({ op, args }), sig = Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k.privateKey, new TextEncoder().encode(`${time}.${body}`))).toString('base64url');
+    return h(new Request('https://f/', { method: 'POST', body: body + tamper, headers: { 'x-xoyz-time': String(time), 'x-xoyz-sig': sig } }));
+  };
+  const ok = await ask(good, 'top'); assert.equal(ok.status, 200); assert.ok(Array.isArray((await ok.json()).data));
+  assert.equal((await ask(other, 'top')).status, 401);
+  assert.equal((await ask(good, 'top', {}, { time: Date.now() - 200_000 })).status, 401);
+  assert.equal((await ask(good, 'top', {}, { tamper: ' ' })).status, 401);
+  assert.equal((await h(new Request('https://f/', { method: 'POST', body: '{"op":"top"}' }))).status, 401);
+  assert.equal(hit.length, 1); // التوقيع الخطأ لا يُغرق خادم اللعبة بطلبات المفتاح
+  for (const [op, args] of [['drop', {}], ['remove', { uid: '../x' }], ['rank', {}]]) assert.equal((await ask(good, op, args)).status, 502);
 });
 test('المتصفح لا يصل إلى الجداول ولا الدوال مباشرة', async () => {
   const r = await fetch(sb.url + '/rest/v1/rpc/xoyz_top', { method: 'POST', headers: { apikey: PUBLIC }, body: '{}' }); assert.equal(r.status, 401);

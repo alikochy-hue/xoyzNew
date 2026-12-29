@@ -8,7 +8,7 @@
   "durable_objects": { "bindings": [{ "name": "GAME", "class_name": "GameServer" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameServer"] }],
   // عنوان المشروع والمفتاح العام يصلان إلى كل متصفح، فلا سر فيهما.
-  // المفتاح السري SUPABASE_SECRET_KEY يُضاف من لوحة Cloudflare بنوع Secret، ولا يُكتب هنا.
+  // لا يلزم مفتاح سري: الخادم يوقّع طلباته إلى دالة supabase/functions/xoyz بمفتاح يولّده بنفسه.
   "vars": {
     "SUPABASE_URL": "https://zjbqiiocufrchfgxkuuj.supabase.co",
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_E1-H_fWEG8MviQsKjoRz6A_48cgKeze"

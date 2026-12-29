@@ -1,33 +1,38 @@
 // اتصال الخادم بـ Supabase عبر HTTP مباشرة، بلا مكتبات.
-export function connectDb({ url, secret, fetch = globalThis.fetch }) {
-  const base = url.replace(/\/+$/, '');
-  // المفاتيح الجديدة sb_ تُرسل في apikey فقط، والقديمة (JWT) تحتاج Authorization أيضاً.
-  const auth = secret.startsWith('sb_') ? { apikey: secret } : { apikey: secret, Authorization: `Bearer ${secret}` };
-  const call = async (path, init) => {
-    const res = await fetch(base + path, { ...init, signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw Object.assign(new Error(`Supabase ${res.status} ${path.split('?')[0]}`), { status: res.status });
-    const text = await res.text();
-    return text ? JSON.parse(text) : null;
-  };
-  const rpc = (fn, args) => call(`/rest/v1/rpc/xoyz_${fn}`, {
-    method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+// مع مفتاح سري (خادم Node) ينفذ العمليات بنفسه، ومن دونه (Cloudflare) يرسلها موقّعة إلى دالة supabase/functions/xoyz.
+import { ops } from '../supabase/functions/xoyz/ops.js';
+
+const remote = ({ url, sign, fetch }) => async (op, args) => {
+  const body = JSON.stringify({ op, args }), time = String(Date.now());
+  const res = await fetch(`${url}/functions/v1/xoyz`, {
+    method: 'POST', body, signal: AbortSignal.timeout(10_000),
+    headers: { 'Content-Type': 'application/json', 'x-xoyz-time': time, 'x-xoyz-sig': await sign(`${time}.${body}`) },
   });
+  if (!res.ok) throw new Error(`دالة Supabase ${res.status} ${op}`);
+  return (await res.json()).data;
+};
+
+export function connectDb({ url: raw, publicKey, secret, sign, fetch = globalThis.fetch }) {
+  const url = raw.replace(/\/+$/, ''), run = secret ? ops({ url, secret, fetch }) : remote({ url, sign, fetch });
   return {
     // يتحقق من هوية اللاعب لدى Supabase نفسه، ولا يثق بما يرسله المتصفح.
     async verify(jwt) {
       if (typeof jwt !== 'string' || jwt.length > 8000 || !/^[\w.~+/=-]+$/.test(jwt)) return null;
-      try { return (await call('/auth/v1/user', { headers: { apikey: secret, Authorization: `Bearer ${jwt}` } }))?.id ?? null; }
-      catch (e) { if (e.status === 401 || e.status === 403) return null; throw e; }
+      const res = await fetch(`${url}/auth/v1/user`, { headers: { apikey: publicKey, Authorization: `Bearer ${jwt}` }, signal: AbortSignal.timeout(8000) });
+      if (res.status === 401 || res.status === 403) return null;
+      if (!res.ok) throw new Error(`Supabase ${res.status} user`);
+      return (await res.json())?.id ?? null;
     },
-    login: (uid, wanted) => rpc('login', { uid, wanted }),
-    me: (uid) => rpc('me', { uid }),
-    rename: (uid, new_name) => rpc('rename', { uid, new_name }),
-    record: (r) => rpc('record', r),
-    medals: (uid, n, p) => rpc('medals', { uid, n, p }),
-    top: () => rpc('top', {}),
-    friends: (uid) => rpc('friends_of', { uid }),
-    befriend: (uid, other_tag) => rpc('befriend', { uid, other_tag }),
-    unfriend: (uid, other_tag) => rpc('unfriend', { uid, other_tag }),
-    remove: (uid) => call(`/auth/v1/admin/users/${uid}`, { method: 'DELETE', headers: auth }),
+    signup: (email, password) => run('signup', { email, password }), // 'ok' أو 'taken' أو 'weak'
+    login: (uid, wanted) => run('login', { uid, wanted }),
+    me: (uid) => run('me', { uid }),
+    rename: (uid, new_name) => run('rename', { uid, new_name }),
+    record: (r) => run('record', r),
+    medals: (uid, n, p) => run('medals', { uid, n, p }),
+    top: () => run('top', {}),
+    friends: (uid) => run('friends_of', { uid }),
+    befriend: (uid, other_tag) => run('befriend', { uid, other_tag }),
+    unfriend: (uid, other_tag) => run('unfriend', { uid, other_tag }),
+    remove: (uid) => run('remove', { uid }),
   };
 }

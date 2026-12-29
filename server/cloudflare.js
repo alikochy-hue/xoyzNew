@@ -4,21 +4,36 @@ import { Lobby } from './rooms.js';
 import { connectDb } from './db.js';
 import { attach, supabaseFrom, publicConfig } from './conn.js';
 
+const ALG = { name: 'ECDSA', namedCurve: 'P-256' };
 const SILENT = 50_000; // المتصفح يرسل ping كل 15 ثانية، فالصمت أطول من هذا اتصال ميت
 
 export class GameServer extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    const supabase = supabaseFrom(env);
-    this.lobby = new Lobby({ db: supabase && connectDb({ ...supabase, fetch: (...a) => fetch(...a) }) });
+    const supabase = supabaseFrom(env, { signed: true });
+    this.lobby = new Lobby({ db: supabase && connectDb({ ...supabase, fetch: (...a) => fetch(...a), sign: (text) => this.sign(text) }) });
+    // مفتاح التوقيع يُولَّد هنا مرة واحدة ولا يغادر هذا الكائن. نصفه العام وحده يُنشر في /api/key.
+    ctx.blockConcurrencyWhile(async () => {
+      let jwk = await ctx.storage.get('key');
+      if (!jwk) {
+        jwk = await crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey(ALG, true, ['sign', 'verify'])).privateKey);
+        await ctx.storage.put('key', jwk);
+      }
+      this.key = await crypto.subtle.importKey('jwk', jwk, ALG, false, ['sign']);
+      this.publicKey = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
+    });
     this.live = new Map(); // ws -> { conn, seen }
   }
-  fetch() {
+  async sign(text) {
+    return Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, this.key, new TextEncoder().encode(text))).toString('base64url');
+  }
+  fetch(req) {
+    if (new URL(req.url).pathname === '/api/key') return Response.json(this.publicKey, { headers: { 'Cache-Control': 'no-store' } });
     const [client, ws] = Object.values(new WebSocketPair());
     ws.accept();
     const drop = () => { const c = this.live.get(ws); if (c) { this.live.delete(ws); c.conn.closed(); } this.sweep(); };
     const close = (code, why) => { try { ws.close(code, why); } catch { /* مغلق أصلاً */ } drop(); };
-    const conn = attach(this.lobby, { close, send: (text) => { try { ws.send(text); } catch { /* أُغلق للتو */ } } });
+    const conn = attach(this.lobby, { close, ip: req.headers.get('CF-Connecting-IP') ?? '', send: (text) => { try { ws.send(text); } catch { /* أُغلق للتو */ } } });
     const state = { conn, seen: Date.now(), close };
     this.live.set(ws, state);
     ws.addEventListener('message', (e) => {
@@ -39,16 +54,19 @@ export class GameServer extends DurableObject {
   }
 }
 
+const game = (env) => env.GAME.get(env.GAME.idFromName('main'), { locationHint: 'eeur' });
+
 export default {
   async fetch(req, env) {
     const { pathname } = new URL(req.url);
     if (pathname === '/health') return new Response('ok');
     if (pathname === '/api/config') {
-      return Response.json({ auth: publicConfig(supabaseFrom(env)) }, { headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
+      return Response.json({ auth: publicConfig(supabaseFrom(env, { signed: true })) }, { headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
     }
+    if (pathname === '/api/key') return game(env).fetch(req);
     if (pathname === '/ws') {
       if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('WebSocket فقط', { status: 426 });
-      return env.GAME.get(env.GAME.idFromName('main'), { locationHint: 'eeur' }).fetch(req);
+      return game(env).fetch(req);
     }
     return env.ASSETS.fetch(req);
   },
