@@ -10,7 +10,7 @@ export const realClock = {
 
 export class Session {
   // seats: [{ name, bot: 0..4, sym }]
-  constructor({ cfg, seats, online = false, onChange = () => {}, clock = realClock, rng = Math.random, turnMs = E.TURN_MS, aiDelay = 750, saved = null }) {
+  constructor({ cfg, seats, online = false, onChange = () => {}, clock = realClock, rng = Math.random, turnMs = E.TURN_MS, aiDelay = 600, saved = null }) {
     Object.assign(this, { cfg, seats, online, onChange, clock, rng, turnMs, aiDelay });
     this.state = saved?.state ?? E.createMatch(cfg);
     this.history = saved?.history ?? [];

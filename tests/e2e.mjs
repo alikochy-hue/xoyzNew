@@ -2,6 +2,9 @@
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from '../server/index.js';
 import { T } from '../server/rooms.js';
 import { fakeSupabase, SECRET, PUBLIC } from './fake-supabase.js';
@@ -25,7 +28,8 @@ if (process.env.CF) {
   base = `http://localhost:${server.address().port}`;
   stop = () => { wss.clients.forEach((c) => c.terminate()); server.close(); };
 }
-const browser = await chromium.launch();
+const video = `${mkdtempSync(join(tmpdir(), 'xoyz-'))}/qr.y4m`; // كاميرا وهمية تعرض رمز QR
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`] });
 const errors = [];
 const device = async (w, h, opts = {}) => {
   const c = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block', bypassCSP: !!process.env.CF, ...opts });
@@ -51,10 +55,10 @@ const finish = async (ps, stop, each) => {
 const parts = {
   async 'اللوحة والأزرار كاملة على كل المقاسات'() {
     const p = await device(390, 844);
-    for (const [mode, kind] of [['2'], ['3'], ['4t']]) {
+    for (const [mode, big] of [['2'], ['3'], ['4t', '4tb']]) {
       await p.setViewportSize({ width: 390, height: 844 });
       await p.goto(base + '/play/'); await act(p, 'local');
-      await p.locator(`[data-a="mode"][data-v="${mode}"]`).click(); await act(p, 'start-local');
+      for (const m of [mode, big]) if (m) await p.locator(`[data-a="mode"][data-v="${m}"]`).first().click(); await act(p, 'start-local');
       for (const c of [0, 1]) { await p.locator('.cell[data-s=""]').nth(c).click().catch(() => {}); await p.waitForTimeout(900); }
       for (const [w, h] of SIZES) {
         await p.setViewportSize({ width: w, height: h });
@@ -81,18 +85,19 @@ const parts = {
     await act(p, 'local'); await p.locator('#b1').selectOption('0'); await shot(p, 'setup'); await act(p, 'start-local');
     const put = (i) => p.locator('.cell').nth(i).click();
     for (const i of [0, 5, 1, 6, 2]) await put(i);
-    const score = (i) => p.locator('.card .rs').nth(i).textContent();
+    const score = (i) => p.locator('.card .rs b').nth(i).textContent();
     assert.equal(await score(0), '2');
-    await put(10); await put(3); assert.equal(await score(0), '4');
-    await put(11); await put(4); assert.equal(await score(0), '7');
+    await put(10); await put(3); assert.equal(await score(0), '6');
+    await put(11); await put(4); assert.equal(await score(0), '13');
     assert.ok(await p.locator('.five').isVisible()); await p.waitForTimeout(350); await shot(p, 'five');
-    await act(p, 'undo'); assert.equal(await score(0), '4');
+    await act(p, 'undo'); assert.equal(await score(0), '6');
     await act(p, 'pause'); assert.ok(await p.locator('.cover').isVisible()); await shot(p, 'pause'); await act(p, 'resume');
-    await act(p, 'menu'); await shot(p, 'menu'); await act(p, 'm-round'); await act(p, 'close'); assert.equal(await score(0), '4'); // إلغاء
-    await p.reload(); await act(p, 'continue'); assert.equal(await score(0), '4');
-    for (let r = 0; r < 2; r++) {
+    await act(p, 'menu'); await shot(p, 'menu'); await act(p, 'm-round'); await act(p, 'close'); assert.equal(await score(0), '6'); // إلغاء
+    await p.reload(); await act(p, 'continue'); assert.equal(await score(0), '6');
+    for (let r = 0; r < 3; r++) {
       for (let k = 0; k < 25; k++) { const c = p.locator('.cell[data-s=""]'); if (!(await c.count())) break; await c.first().click(); }
-      if (!r) { await p.locator('.sheet').waitFor(); await p.waitForTimeout(900); await shot(p, 'round-end'); await act(p, 'next-round'); await put(0); await act(p, 'menu'); await act(p, 'm-round'); await act(p, 'yes'); assert.equal(await p.locator('.cell[data-s=""]').count(), 25); }
+      if (r < 2) { await p.locator('.sheet').waitFor(); await p.waitForTimeout(900); await shot(p, 'round-end'); await act(p, 'next-round'); }
+      if (!r) { await put(0); await act(p, 'menu'); await act(p, 'm-round'); await act(p, 'yes'); assert.equal(await p.locator('.cell[data-s=""]').count(), 25); }
     }
     await p.locator('.podium').waitFor(); await shot(p, 'result');
     await act(p, 'home'); await act(p, 'ranks'); await p.locator('[data-a=tab][data-v=local]').click(); assert.equal(await p.locator('.ranks li').count(), 2); await shot(p, 'ranks');
@@ -109,9 +114,9 @@ const parts = {
   },
   async 'أونلاين: هاتفان في غرفة خاصة حتى النتيجة وإعادة المباراة'() {
     const a = await device(390, 844), b = await device(360, 640);
-    await a.goto(base + '/play/'); await act(a, 'online'); await a.fill('#oname', 'علي'); await shot(a, 'online'); await act(a, 'create');
+    await a.goto(base + '/play/'); await act(a, 'online'); await a.fill('#oname', 'علي'); await shot(a, 'online'); await act(a, 'create'); await a.locator('.code b').waitFor();
     const code = (await a.locator('.code b').textContent()).trim();
-    await b.goto(`${base}/play/#${code}`); await b.fill('#oname', 'سارة'); await b.locator('.joinbox .btn').click();
+    await b.goto(`${base}/play/?room=${code}`); await b.fill('#oname', 'سارة'); await b.locator('.joinbox .btn').click();
     await b.locator('.code').waitFor(); await a.getByText('سارة').waitFor(); await shot(a, 'lobby');
     await act(a, 'start-room'); await b.locator('.board').waitFor();
     await a.locator('.board.ready').waitFor();
@@ -160,11 +165,45 @@ const parts = {
     await p.goto('about:blank'); await p.goto(`${sb.mails.at(-1).to}#access_token=${s.access_token}&refresh_token=${encodeURIComponent(s.refresh_token)}&expires_in=3600&token_type=bearer&type=magiclink`);
     await p.getByText('أهلاً').waitFor(); assert.ok(!(await p.evaluate(() => location.href)).includes('token'));
   },
+  async 'الأعلام: غرفة عامة، ومسح QR بالكاميرا، ورموز لا تتكرر'() {
+    const a = await device(390, 844), b = await device(390, 844), c = await device(390, 844);
+    await a.goto(base + '/play/'); await act(a, 'online'); await a.fill('#oname', 'علي'); await act(a, 'create'); await a.locator('.code b').waitFor();
+    const code = (await a.locator('.code b').textContent()).trim();
+    for (const m of ['3']) await a.locator(`[data-a=rmode][data-v="${m}"]`).click();
+    await a.locator('[data-a=r-theme][data-v=nations]').click(); await a.locator('[data-a=open][data-v="1"]').click();
+    assert.match(await a.locator('.code a').getAttribute('href'), new RegExp(`^https://wa.me/.*${code}`));
+    // فيديو للكاميرا من رمز QR المعروض نفسه
+    const S = 400, px = await a.evaluate(async (S) => {
+      const v = document.querySelector('.qr svg').cloneNode(true); v.setAttribute('width', S); v.setAttribute('height', S); v.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(v.outerHTML); await i.decode();
+      const k = document.createElement('canvas'); k.width = k.height = S; const g = k.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, S, S); g.drawImage(i, 30, 30, S - 60, S - 60);
+      return [...g.getImageData(0, 0, S, S).data].filter((_, n) => n % 4 === 0);
+    }, S);
+    const frame = Buffer.concat([Buffer.from('FRAME\n'), Buffer.from(px), Buffer.alloc((S * S) / 2, 128)]);
+    writeFileSync(video, Buffer.concat([Buffer.from(`YUV4MPEG2 W${S} H${S} F10:1 Ip A1:1 C420jpeg\n`), ...Array(10).fill(frame)]));
+    await b.goto(base + '/play/'); await act(b, 'online'); await b.fill('#oname', 'سارة'); await act(b, 'scan'); await b.locator('.code').waitFor();
+    await c.goto(base + '/play/'); await act(c, 'online'); await c.fill('#oname', 'كارو'); await c.locator('#rooms li').first().waitFor(); await shot(c, 'public'); await c.locator(`[data-a=join-room][data-v="${code}"]`).click();
+    await c.locator('.code').waitFor(); await c.locator('[data-a=r-em][data-v=jp]').click();
+    await a.locator('.seat > img[src*="/jp."]').waitFor(); assert.ok(await a.locator('[data-a=r-em][data-v=jp]').isDisabled()); await shot(a, 'lobby-flags');
+    await act(a, 'start-room'); await a.locator('.cell').nth(12).click(); await b.locator('.cell[data-s=X] img[src*="kurdistan"]').waitFor();
+    await c.locator('.card img[src*="/jp."]').waitFor();
+  },
+  async 'دوري الثلاثة بالأندية، والمظهر الداكن يُحفظ'() {
+    const p = await device(390, 844);
+    await p.goto(base + '/play/'); await act(p, 'settings'); await p.locator('[data-a=look][data-v=dark]').click(); await act(p, 'close');
+    await act(p, 'league'); await p.locator('[data-a=mode][data-v=league3]').click(); await p.locator('[data-a=theme][data-v=clubs]').click();
+    await p.locator('[data-a=em][data-v="0:liv"]').click(); await shot(p, 'setup-league3');
+    await act(p, 'start-league'); assert.equal(await p.locator('.fixtures li').count(), 6); await act(p, 'play-league');
+    for (let k = 0; k < 400 && !(await p.locator('.podium').count()); k++) { await p.evaluate(() => document.querySelector('.board.ready .cell[data-s=""]')?.click()); await p.waitForTimeout(60); }
+    await p.getByText('Payag').first().waitFor(); await shot(p, 'league-match'); await act(p, 'league-table'); await shot(p, 'league3');
+    await p.reload(); assert.equal(await p.evaluate(() => document.documentElement.dataset.look), 'dark');
+    assert.ok(await p.locator('.hboard img[src*="/liv."]').count());
+  },
   async 'الدوري أونلاين: لاعبان وروبوتان حتى التتويج'() {
     const a = await device(390, 844), b = await device(390, 844);
-    await a.goto(base + '/play/'); await act(a, 'online'); await a.fill('#oname', 'علي'); await a.locator('[data-v=league]').click(); await act(a, 'create');
+    await a.goto(base + '/play/'); await act(a, 'online'); await a.fill('#oname', 'علي'); await act(a, 'create'); for (const m of ['league3', 'league']) await a.locator(`[data-a=rmode][data-v=${m}]`).click(); await a.locator('.seat').nth(3).waitFor();
     const code = (await a.locator('.code b').textContent()).trim();
-    await b.goto(`${base}/play/#${code}`); await b.fill('#oname', 'سارة'); await b.locator('.joinbox .btn').click(); await a.getByText('سارة').waitFor();
+    await b.goto(`${base}/play/?room=${code}`); await b.fill('#oname', 'سارة'); await b.locator('.joinbox .btn').click(); await a.getByText('سارة').waitFor();
     for (const i of [2, 3]) { await a.locator('#r' + i).selectOption('1'); await a.locator(`#r${i} option[value="1"][selected]`).waitFor({ state: 'attached' }); }
     await act(a, 'start-room'); await a.locator('.board').waitFor();
     let seen = false;
@@ -179,7 +218,7 @@ const parts = {
     await p.context().setOffline(true); p.context().offline = true;
     await p.reload(); await act(p, 'local'); await act(p, 'start-local');
     await p.locator('.cell').nth(12).click(); await p.locator('.cell[data-s=O]').waitFor({ timeout: 4000 });
-    assert.ok(await p.evaluate(() => document.fonts.check('900 20px Tajawal', 'ا') && document.fonts.check('900 20px Orbitron', '1')));
+    assert.ok(await p.evaluate(() => document.fonts.check('600 20px Rubik', 'اپ')));
   },
   async 'صفحة الموقع بلا تمرير جانبي'() {
     const p = await device(1366, 768);

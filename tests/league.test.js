@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { LEAGUE_MODES } from '../public/play/shared/engine.js';
 import * as L from '../public/play/shared/league.js';
 
 const P = ['A', 'B', 'C', 'D'].map((name) => ({ name, bot: 0 }));
@@ -40,4 +41,17 @@ test('تساوٍ تام على التأهل يفرض فواصل بالإقصاء
 });
 test('لا خماسيات = لا وسام نامدار', () => {
   assert.deepEqual(L.awards(rec(groups((a, b) => [10 - a, 10 - b]), [5, 3])).namdar, []);
+});
+test('دوري الثلاثة: 6 مباريات، كل زوج مرتين والبادئ يتبدل، ثم نهائي بجولتين', () => {
+  let l = L.createLeague(P.slice(0, 3));
+  assert.equal(new Set(l.matches.map((x) => x.p.join())).size, 6);
+  assert.equal(L.wave(l).length, 1);
+  while (L.next(l).type === 'group') l = rec(l, L.next(l).p.map((i) => 10 - i));
+  assert.deepEqual(L.wave(l), [{ type: 'final', index: null, p: [0, 1] }]);
+  assert.equal(LEAGUE_MODES.final.rounds, 2);
+});
+test('أربعة لاعبين: مباراتان معاً في كل مرة', () => {
+  let l = L.createLeague(P);
+  for (let i = 0; i < 6; i++) { const w = L.wave(l); assert.equal(w.length, 2); for (const m of w) l = L.record(l, { totals: [5, 3], fives: [0, 0] }, m.index); }
+  assert.notEqual(L.next(l).type, 'group');
 });

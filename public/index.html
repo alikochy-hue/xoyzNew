@@ -4,46 +4,49 @@
 <meta charset="utf-8">
 <title>X·O·Y·Z، لعبة لوحة استراتيجية</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="أربعة رموز، لوحة واحدة، والفوز لأعلى مجموع. العب مع أصدقائك أونلاين أو على جهاز واحد، من المتصفح مباشرة.">
+<meta name="description" content="لعبة لوحة لشخصين إلى أربعة. اربط ثلاثة ثم زدها حتى الخمسة. العب مع أصدقائك أونلاين أو على جهاز واحد، من المتصفح مباشرة.">
 <meta property="og:title" content="X·O·Y·Z">
-<meta property="og:description" content="أربعة رموز، لوحة واحدة، والفوز لأعلى مجموع.">
-<meta name="theme-color" content="#120c29">
+<meta property="og:description" content="اربط ثلاثة، ثم زدها حتى الخمسة.">
+<meta name="theme-color" content="#e6ebe4" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#1b2220" media="(prefers-color-scheme:dark)">
 <link rel="icon" href="play/icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="play/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="site.css">
 </head>
 <body class="site">
-<header class="cover-band" data-art>
-  <nav class="wrap"><a href="/" dir="ltr">X·O·Y·Z</a><a href="#score">النقاط</a><a href="#modes">الأوضاع</a><a href="#install">التثبيت</a></nav>
-  <div class="pitch wrap">
-    <h1 class="logo" dir="ltr">XOYZ</h1>
-    <p>أربعة رموز، لوحة واحدة، والفوز لأعلى مجموع.</p>
-    <a class="btn main big" href="/play/">العب الآن</a>
+<header class="wrap">
+  <nav><a class="logo" href="/" dir="ltr" aria-label="X·O·Y·Z" data-g="XOYZ"></a><a href="#score">الأهداف</a><a href="#modes">الأوضاع</a><a href="#install">التثبيت</a></nav>
+  <div class="pitch">
+    <div><h1>اربط ثلاثة، ثم زدها حتى الخمسة.</h1>
+    <p>لعبة لوحة لشخصين إلى أربعة. العب مع أصدقائك أونلاين أو على جهاز واحد، من المتصفح مباشرة.</p>
+    <a class="btn main big" href="/play/">العب الآن</a></div>
+    <div class="board demo" style="--n:5" aria-hidden="true"></div>
   </div>
 </header>
-<section class="score" id="score"><div class="wrap">
-  <h2>خطك الأطول يساوي أكثر</h2>
+<section class="plain" id="score"><div class="wrap">
+  <h2>كل إطالة تُسجَّل فوق ما قبلها</h2>
   <div class="lines">
-    <div><div class="strip" data-g="XXX"></div><b>2</b><span>نقطتان للثلاثي</span></div>
-    <div><div class="strip" data-g="OOOO"></div><b>4</b><span>4 نقاط للرباعي</span></div>
-    <div><div class="strip" data-g="YYYYY"></div><b>7</b><span>7 نقاط للخماسي</span></div>
+    <div><div class="line" data-g="XXX"></div><b>+2</b><span>الثلاثي هدفان</span></div>
+    <div><div class="line" data-g="XXXX"></div><b>+4</b><span>صار رباعياً، فالمجموع 6</span></div>
+    <div><div class="line" data-g="XXXXX"></div><b>+7</b><span>صار خماسياً، فالمجموع 13</span></div>
   </div>
+  <p class="more">الجولة تستمر حتى تمتلئ اللوحة، وحركة واحدة قد تسجل في أربعة اتجاهات معاً. لديك 40 ثانية لكل دور، والبداية تنتقل بين اللاعبين مع كل جولة.</p>
 </div></section>
-<section><div class="wrap two">
-  <div><h2>الخط لا ينهي اللعبة</h2>
-    <p>تستمر الجولة حتى تمتلئ اللوحة، وكل حركة قد تضيف نقاطاً في أربعة اتجاهات معاً. إطالة خطك تمنحك الفرق فقط.</p>
-    <p>لديك 40 ثانية لكل دور. تتبدل البداية بين اللاعبين مع كل جولة، ويفوز صاحب أعلى مجموع في كل الجولات.</p></div>
-  <div class="board demo" style="--n:5" aria-hidden="true"></div>
+<section id="themes"><div class="wrap two">
+  <div><h2>العب بحرفك أو ناديك أو علمك</h2><p>اختر شكل القطع قبل المباراة: الحروف الأربعة، أو 12 نادياً، أو 17 علماً. لكل لاعب قطعته، ولا تتكرر قطعة في الغرفة نفسها.</p></div>
+  <div class="ems" aria-hidden="true"></div>
 </div></section>
-<section class="score" id="modes"><div class="wrap">
+<section class="plain" id="modes"><div class="wrap">
   <h2>من لاعبين إلى أربعة</h2>
-  <div class="kinds">
-    <div><span class="pair" data-g="XO"></span><b>لاعبان</b><span>لوحة 5×5 وجولتان</span></div>
-    <div><span class="pair" data-g="XOY"></span><b>3 لاعبين</b><span>لوحة 5×5 و3 جولات</span></div>
-    <div><span class="pair" data-g="XOYZ"></span><b>4 لاعبين</b><span>لوحة 6×6 و4 جولات</span></div>
-    <div><span class="pair" data-g="XY"></span><b>فريقان</b><span>X وY ضد O وZ</span></div>
-  </div>
-  <p style="font-size:18px;margin-top:22px;max-width:62ch">العب أونلاين بغرفة خاصة تدعو إليها أصدقاءك برمز من 5 أرقام، أو على جهاز واحد، أو ضد روبوت بأربعة مستويات. ولأربعة لاعبين دوري بطولة من 12 مباراة ونهائي، أونلاين أو على جهاز واحد.</p>
+  <dl class="kinds">
+    <div><dt>لاعبان</dt><dd>لوحة 5×5، ثلاث جولات</dd></div>
+    <div><dt>3 لاعبين</dt><dd>لوحة 5×5 أو 6×6، ثلاث جولات</dd></div>
+    <div><dt>4 لاعبين</dt><dd>لوحة 5×5 أو 6×6، أربع جولات</dd></div>
+    <div><dt>فريقان</dt><dd>اثنان ضد اثنين، أربع جولات</dd></div>
+    <div><dt>دوري البطولة</dt><dd>3 أو 4 لاعبين، ذهاب وإياب ثم نهائي</dd></div>
+    <div><dt>ضد الروبوت</dt><dd>أربعة مستويات، بلا إنترنت</dd></div>
+  </dl>
+  <p class="more">أونلاين تنشئ غرفة وترسل رابطها أو رمز QR، أو تجعلها عامة لينضم إليها أي لاعب.</p>
 </div></section>
 <section class="get" id="install"><div class="wrap">
   <h2>أضفها إلى شاشتك الرئيسية</h2>
@@ -51,7 +54,7 @@
     <div><h3>iPhone</h3><ol><li>افتح صفحة اللعبة في Safari.</li><li>اضغط زر المشاركة.</li><li>اختر «إضافة إلى الشاشة الرئيسية».</li></ol></div>
     <div><h3>Android</h3><ol><li>افتح صفحة اللعبة في Chrome.</li><li>افتح قائمة النقاط الثلاث.</li><li>اختر «تثبيت التطبيق».</li></ol></div>
   </div>
-  <p style="font-size:18px;margin-top:24px">بعد أول فتح، يعمل اللعب على الجهاز والدوري بلا إنترنت.</p>
+  <p class="more">بعد أول فتح، يعمل اللعب على الجهاز والدوري بلا إنترنت.</p>
 </div></section>
 <footer class="end wrap"><span dir="ltr">X·O·Y·Z</span><a href="/privacy.html">الخصوصية</a><a class="btn main" href="/play/">العب الآن</a></footer>
 <script type="module" src="site.js"></script>

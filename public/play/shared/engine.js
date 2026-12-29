@@ -2,25 +2,30 @@
 export const SYMBOLS = ['X', 'O', 'Y', 'Z'];
 export const TURN_MS = 40000;
 
+// b = لوحة 6×6، وt = فريقان.
 export const MODES = {
-  '2': { players: 2, size: 5, rounds: 2, teams: false },
+  '2': { players: 2, size: 5, rounds: 3, teams: false },
   '3': { players: 3, size: 5, rounds: 3, teams: false },
-  '4': { players: 4, size: 6, rounds: 4, teams: false },
-  '4t': { players: 4, size: 6, rounds: 4, teams: true },
+  '3b': { players: 3, size: 6, rounds: 3, teams: false },
+  '4': { players: 4, size: 5, rounds: 4, teams: false },
+  '4b': { players: 4, size: 6, rounds: 4, teams: false },
+  '4t': { players: 4, size: 5, rounds: 4, teams: true },
+  '4tb': { players: 4, size: 6, rounds: 4, teams: true },
 };
 // suddenDeath: عند التعادل في الصدارة تُضاف جولة حتى يُحسم الفائز.
 export const LEAGUE_MODES = {
   group: { players: 2, size: 5, rounds: 1, teams: false },
   playoff: { players: 2, size: 5, rounds: 1, teams: false, suddenDeath: true },
-  final: { players: 2, size: 5, rounds: 3, teams: false, suddenDeath: true },
+  final: { players: 2, size: 5, rounds: 2, teams: false, suddenDeath: true },
 };
 
 const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
-export const lineValue = (n) => (n < 3 ? 0 : n === 3 ? 2 : n === 4 ? 4 : 7);
+export const lineValue = (n) => (n < 3 ? 0 : n === 3 ? 2 : n === 4 ? 4 : n === 5 ? 7 : 10);
 export const teamOf = (seat) => seat % 2; // الفريق A = X وY، الفريق B = O وZ
 
-// نقاط الرمز الجديد: في كل اتجاه، قيمة الخط الناتج ناقص قيمة ما كان محسوباً على جانبيه.
+// أهداف الحركة: في كل اتجاه، قيمة الخط الناتج كاملة فوق ما سُجّل منه قبلها.
+// فالثلاثي 2، وإطالته إلى رباعي +4 (المجموع 6)، ثم إلى خماسي +7 (المجموع 13).
 export function scoreMove(board, size, cell, player) {
   const r = Math.floor(cell / size), c = cell % size;
   const lines = [];
@@ -37,8 +42,8 @@ export function scoreMove(board, size, cell, player) {
     };
     const a = walk(-1), b = walk(1);
     const length = a.length + b.length + 1;
-    const gained = lineValue(length) - lineValue(a.length) - lineValue(b.length);
-    if (gained <= 0) return;
+    const gained = lineValue(length);
+    if (!gained) return;
     points += gained;
     if (length >= 5) fives++;
     lines.push({ dir, length, points: gained, cells: [...a.reverse(), cell, ...b] });

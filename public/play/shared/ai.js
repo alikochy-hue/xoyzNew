@@ -106,12 +106,13 @@ export function chooseMove(state, level, rng = Math.random) {
   const list = cells
     .map((c) => [c, rate(work, cfg, c, p, { block: 0.9, future: 0.3 }) + (opening ? 0.9 : 0.2) * center(cfg.size, c)])
     .sort((a, b) => b[1] - a[1]).slice(0, endgame ? 8 : 9);
-  const depth = endgame ? cells.length - 1 : cfg.players === 2 ? 4 : 3;
+  // يتوقف البحث بعد رد الخصوم لا بعد حركتي، وإلا بدت كل حركة أفضل مما هي.
+  const depth = endgame ? cells.length - 1 : cfg.players === 3 ? 2 : 3;
   return pick(list.map(([c, h]) => {
     work[c] = p;
     const v = scoreMove(work, cfg.size, c, p).points
       + search(work, cfg, p, (p + 1) % cfg.players, depth, -Infinity, Infinity, endgame ? 8 : 6);
     work[c] = null;
-    return [c, v + h * (endgame ? 0.001 : 0.35) + rng() * 0.05];
+    return [c, v + h * (endgame ? 0.001 : 0.7) + rng() * 0.05];
   }), rng);
 }

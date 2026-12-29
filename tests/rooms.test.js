@@ -45,13 +45,13 @@ test('مباراة كاملة ثم إعادة بموافقة الجميع', () =
   const g = pair(); g.a.do('start');
   play(g); assert.equal(g.a.room.match.phase, 'roundEnd');
   g.clock.advance(T.nextRound); assert.equal(g.a.room.match.turn, 1);
-  play(g); assert.equal(g.a.room.phase, 'over');
+  play(g); g.clock.advance(T.nextRound); play(g); assert.equal(g.a.room.phase, 'over');
   g.a.do('rematch', { yes: true }); assert.equal(g.b.room.phase, 'over');
   g.b.do('rematch', { yes: true }); assert.equal(g.b.room.phase, 'play');
   assert.deepEqual(g.a.room.match.totals, [0, 0]);
 });
 test('انتهاء 15 ثانية دون موافقة يعيد الغرفة للانتظار', () => {
-  const g = pair(); g.a.do('start'); play(g); g.clock.advance(T.nextRound); play(g);
+  const g = pair(); g.a.do('start'); play(g); for (const _ of [1, 2]) { g.clock.advance(T.nextRound); play(g); }
   g.a.do('rematch', { yes: true }); g.clock.advance(T.rematch);
   assert.deepEqual([g.a.room.phase, g.a.room.seats.filter((s) => s.id).length], ['lobby', 2]);
 });
@@ -131,4 +131,53 @@ test('رسائل مشوهة لا تُسقط الخادم', () => {
   for (const m of [null, {}, { t: 'mode', mode: '__proto__' }, { t: 'sit', seat: '__proto__' }, { t: 'kick', seat: {} }, { t: 'bot', seat: 99, level: 1 }, { t: 'join' }])
     a.p.room.lobby.handle(a.p, m);
   assert.equal(a.room.phase, 'play');
+});
+
+test('المضيف يختار الطقم، وكل لاعب رمزه، ولا يتكرر رمز', () => {
+  const { a, b } = pair();
+  b.do('theme', { theme: 'clubs' }); assert.equal(a.room.theme, 'classic');
+  assert.deepEqual(a.room.seats.map((s) => s.em), ['X', 'O']);
+  a.do('theme', { theme: 'clubs' }); assert.deepEqual(b.room.seats.map((s) => s.em), ['rma', 'juv']);
+  b.do('emblem', { em: 'rma' }); assert.equal(b.last.code, 'taken');
+  b.do('emblem', { em: 'bar' }); assert.equal(a.room.seats[1].em, 'bar');
+  b.do('emblem', { em: 'liv', seat: 0 }); b.do('emblem', { em: 'us' }); b.do('emblem', { em: '__proto__' });
+  assert.deepEqual(a.room.seats.map((s) => s.em), ['rma', 'bar']);
+  a.do('start'); b.do('emblem', { em: 'liv' }); assert.equal(a.room.seats[1].em, 'bar');
+  assert.equal(b.p.room.tables[0].session.seats[1].em, 'bar');
+});
+test('الرمز ينتقل مع اللاعب، والمضيف يختار رموز الروبوتات', () => {
+  const { a, b } = pair('4t');
+  a.do('theme', { theme: 'nations' }); b.do('emblem', { em: 'iq' }); b.do('sit', { seat: 3 });
+  assert.equal(a.room.seats[3].em, 'iq');
+  a.do('bot', { seat: 1, level: 2 }); a.do('emblem', { em: 'jp', seat: 1 }); a.do('bot', { seat: 1, level: 3 });
+  assert.equal(a.room.seats[1].em, 'jp');
+  b.do('emblem', { em: 'fr', seat: 1 }); assert.equal(a.room.seats[1].em, 'jp');
+  a.do('theme', { theme: 'classic' }); assert.deepEqual(a.room.seats.map((s) => s.em), ['X', 'O', 'Y', 'Z']);
+});
+test('الغرف العامة تظهر في القائمة ما دام فيها مقعد', () => {
+  const { a, b, user } = pair('3'), c = user('زائر');
+  const list = () => { c.do('rooms'); return c.last.list; };
+  assert.deepEqual(list(), []);
+  b.do('open', { open: true }); assert.deepEqual(list(), []);
+  a.do('open', { open: true });
+  assert.deepEqual(list(), [{ code: a.room.code, host: 'علي', mode: '3', theme: 'classic', taken: 2, seats: 3 }]);
+  c.do('join', { code: a.room.code }); assert.equal(c.room.you, 2);
+  b.do('rooms'); assert.deepEqual(b.last.list, []);
+});
+test('دوري الثلاثة أونلاين: مباراة واحدة كل مرة والثالث يشاهد، حتى التتويج', () => {
+  const e = setup(), us = ['a', 'b', 'c'].map((n) => e.user(n));
+  us[0].do('create', { mode: 'league3', theme: 'clubs' }); us.slice(1).forEach((u) => u.do('join', { code: us[0].room.code }));
+  us[0].do('start');
+  const room = us[0].p.room;
+  assert.deepEqual([room.tables.length, us[2].room.you], [1, -1]);
+  let seen = 0;
+  for (let i = 0; i < 4000 && room.phase !== 'over'; i++) {
+    const t = room.tables.find((x) => !x.done);
+    if (!t || t.session.state.phase !== 'play') { e.clock.advance(1000); continue; }
+    assert.equal(room.tables.length, 1);
+    us[t.seats[t.session.state.turn]].do('place', { cell: t.session.state.board.indexOf(null) }); seen++;
+  }
+  assert.equal(room.phase, 'over'); assert.ok(seen >= 8 * 25);
+  assert.equal(us[1].room.league.matches.filter((m) => m.score).length, 6);
+  assert.deepEqual(us[1].room.league.players.map((p) => p.em), ['rma', 'juv', 'bar']);
 });

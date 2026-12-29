@@ -3,9 +3,11 @@ import { Session, simulate } from './shared/session.js';
 import { LEVELS } from './shared/ai.js';
 import * as League from './shared/league.js';
 import { QUICK } from './shared/chat.js';
-import { glyph, icon, heroArt } from './glyphs.js';
-import { GameView, Remote, esc } from './game.js';
-import { Net, available as onlineOk } from './net.js';
+import { THEMES, EMBLEMS, dress, isTheme } from './shared/themes.js';
+import { glyph, piece, icon } from './glyphs.js';
+import { GameView, Remote, esc, goals, payagFor } from './game.js';
+import { Net, base, available as onlineOk } from './net.js';
+import { qrcode } from './vendor/qrcode.js';
 import { sfx, setSound, unlock } from './audio.js';
 import * as store from './store.js';
 import * as account from './account.js';
@@ -13,8 +15,17 @@ import * as account from './account.js';
 const app = document.getElementById('app');
 const dlg = document.getElementById('dialog');
 const toastEl = document.getElementById('toast');
-const MODE_NAMES = { '2': 'لاعبان', '3': '3 لاعبين', '4': '4 لاعبين', '4t': 'فريقان', league: 'دوري البطولة' };
-const MODE_INFO = { '2': '5×5، جولتان', '3': '5×5، 3 جولات', '4': '6×6، 4 جولات', '4t': 'X+Y ضد O+Z', league: '4 لاعبين، 12 مباراة ونهائي' };
+// كل نوع لعب وله لوحتان، والدوري لثلاثة أو أربعة.
+const KINDS = [
+  { name: 'لاعبان', opts: ['2'] }, { name: '3 لاعبين', opts: ['3', '3b'] }, { name: '4 لاعبين', opts: ['4', '4b'] },
+  { name: 'فريقان', opts: ['4t', '4tb'] }, { name: 'دوري', opts: ['league3', 'league'] },
+];
+const isLeague = (m) => m.startsWith('league');
+const optName = (m) => (isLeague(m) ? (m === 'league' ? '4 لاعبين' : '3 لاعبين') : `لوحة ${MODES[m].size}×${MODES[m].size}`);
+const modeInfo = (m) => (m === 'league3' ? '6 مباريات ذهاباً وإياباً، ثم نهائي من جولتين بين الأول والثاني.' : m === 'league' ? '12 مباراة ذهاباً وإياباً، ثم نهائي من جولتين بين الأول والثاني.'
+  : `${MODES[m].rounds} جولات على لوحة ${MODES[m].size}×${MODES[m].size}${MODES[m].teams ? '. اللاعبان 1 و3 ضد 2 و4' : ''}.`);
+const modeName = (m) => `${KINDS.find((k) => k.opts.includes(m)).name}، ${optName(m)}`;
+const seatCount = (m) => (m === 'league3' ? 3 : m === 'league' ? 4 : MODES[m].players);
 const AUTO = /^(لاعب|روبوت) \d$/;
 
 let view = null, session = null, ctx = null;   // ctx: معلومات المباراة المحلية { kind, me }
@@ -47,11 +58,22 @@ function stopView() {
   view?.destroy(); view = null;
   clearInterval(countdown); clearTimeout(resultTimer); resultTimer = null;
 }
+// شريط أفقي من الرموز. mine: المختار، taken: رموز الآخرين.
+const strip = (theme, mine, taken, act, v = '') => `<div class="strip">${THEMES[theme].list.map(([id, name]) => `<button class="em-b${id === mine ? ' on' : ''}" data-a="${act}" data-v="${v}${id}" aria-label="${name}" aria-pressed="${id === mine}"${id !== mine && taken.includes(id) ? ' disabled' : ''}>${piece(id)}<small>${name}</small></button>`).join('')}</div>`;
+const seg = (label, items) => `<div class="seg" role="group" aria-label="${label}">${items.map(([act, v, text, on]) => `<button class="${on ? 'on' : ''}" data-a="${act}" data-v="${v}" aria-pressed="${on}">${text}</button>`).join('')}</div>`;
+const themePicker = (cur, act) => seg('شكل القطع', Object.entries(THEMES).map(([id, t]) => [act, id, t.name, id === cur]));
 function show(name, html) {
+  // إعادة رسم الشاشة نفسها تُبقي مكان التمرير كما هو.
+  const y = screen === name ? app.scrollTop : 0, x = screen === name ? [...app.querySelectorAll('.strip')].map((e) => e.scrollLeft) : [];
   stopView();
   screen = name;
   app.innerHTML = html;
-  app.scrollTop = 0;
+  app.scrollTop = y;
+  app.querySelectorAll('.strip').forEach((e, i) => {
+    if (x[i] !== undefined) { e.scrollLeft = x[i]; return; }
+    const on = e.querySelector('.on')?.getBoundingClientRect(), b = e.getBoundingClientRect();
+    if (on) e.scrollLeft += on.left + on.width / 2 - b.left - b.width / 2;
+  });
   document.body.dataset.screen = name;
 }
 const head = (title, back = 'home') => `<header class="top"><button class="ib" data-a="${back}" aria-label="رجوع">${icon('back')}</button><h1>${title}</h1></header>`;
@@ -61,34 +83,44 @@ const every = (fn) => { clearInterval(countdown); fn(); countdown = setInterval(
 function home() {
   session?.destroy(); session = null;
   const p = me ? { ...me, id: me.tag, matches: me.wins + me.draws + me.losses } : store.profile(), g = store.game.load(), l = store.league.load();
+  // لوحة حقيقية من وسط مباراة: رباعي للاعب الأول يوشك أن يصبح خماسياً.
+  const demo = 'X.O.Y.X.OZ..X.OY..X.O.Z.', ems = heroEms();
   show('home', `
 <section class="home">
-  <div class="hero">${heroArt()}
-    <div class="orbit">${SYMBOLS.map((s) => glyph(s)).join('')}</div>
-    <h1 class="logo" dir="ltr" aria-label="X O Y Z">${SYMBOLS.map((s) => `<span class="t${s}">${s}</span>`).join('')}</h1>
+  <header class="hbar">
+    <button class="me" data-a="profile"><span class="ava">${piece(ems[0], 'X')}</span><span><b>${esc(p.name || 'أضف اسمك')}</b><small dir="ltr">${p.id}</small></span></button>
+    <span class="stats"><span><b>${p.payag}</b> Payag</span><span><b>${p.wins}</b> فوز</span></span>
+    <button class="ib" data-a="settings" aria-label="الإعدادات">${icon('gear')}</button>
+  </header>
+  <div class="hero">
+    <h1 class="logo" dir="ltr" aria-label="X O Y Z">${SYMBOLS.map((s) => glyph(s)).join('')}</h1>
+    <div class="hboard"><div class="board" style="--n:5" aria-hidden="true">${[...demo.padEnd(25, '.')].map((c, i) => { const k = SYMBOLS.indexOf(c); return `<div class="cell${c === 'X' ? ' scored' : ''}" data-s="${k < 0 ? '' : c}" style="--i:${i}">${k < 0 ? '' : piece(ems[k], c)}</div>`; }).join('')}</div></div>
   </div>
   <div class="menu">
     ${g?.kind === 'local' ? '<button class="btn main" data-a="continue">متابعة المباراة المحفوظة</button>' : ''}
-    <button class="btn ${g?.kind === 'local' ? '' : 'main'}" data-a="online">العب مع أصدقائك أونلاين</button>
-    <button class="btn" data-a="local">العب على هذا الجهاز</button>
-    <button class="btn" data-a="league">${l ? 'متابعة دوري البطولة' : 'دوري البطولة'}</button>
-    <div class="small-grid">
-      <button class="btn small" data-a="ranks">الصدارة</button>
-      <button class="btn small" data-a="rules">طريقة اللعب</button>
-      ${account.enabled() ? '<button class="btn small" data-a="friends">الأصدقاء</button>' : ''}
-      <button class="btn small" data-a="install">تثبيت</button>
-    </div>
-    <button class="me" data-a="profile"><span><b>${esc(p.name || 'أضف اسمك')}</b><small dir="ltr">${p.id}</small></span><span class="stats"><span><b>${p.payag}</b> Payag</span><span><b>${p.wins}</b> فوز</span><span><b>${p.matches}</b> مباراة</span></span></button>
+    <button class="btn ${g?.kind === 'local' ? '' : 'main'}" data-a="online">${icon('users')} العب مع أصدقائك أونلاين</button>
+    <div class="row"><button class="btn" data-a="local">على هذا الجهاز</button>
+    <button class="btn" data-a="league">${l ? 'متابعة الدوري' : 'دوري البطولة'}</button></div>
+    <nav class="links">
+      <button data-a="rules">${icon('book')}القواعد</button>
+      <button data-a="ranks">${icon('cup')}الصدارة</button>
+      ${account.enabled() ? `<button data-a="friends">${icon('users')}الأصدقاء</button>` : ''}
+      <button data-a="share-game">${icon('share')}شارك اللعبة</button>
+      <button data-a="install">${icon('down')}تثبيت</button>
+    </nav>
   </div>
 </section>`);
 }
+// رموز اللاعب المفضلة، من آخر طقم اختاره.
+const heroEms = () => { const { theme, ems } = store.prefs(); return dress(isTheme(theme) ? theme : 'classic', SYMBOLS.map((_, i) => ems[i] ?? null)); };
 
 const RULES = `<h2>طريقة اللعب</h2>
 <ol class="rules"><li>ضع رمزك في خانة فارغة حين يأتي دورك. لديك 40 ثانية.</li>
-<li>اربط رموزك أفقياً أو عمودياً أو قطرياً لتجمع النقاط.</li>
-<li>إطالة خطك تضيف الفرق فقط، وكل اتجاه يُحسب وحده.</li>
+<li>اربط رموزك أفقياً أو عمودياً أو قطرياً لتسجل أهدافاً.</li>
+<li>إطالة الخط تضيف قيمته الجديدة فوق ما سجلته: الثلاثي 2، فإن صار رباعياً +4 والمجموع 6، فإن صار خماسياً +7 والمجموع 13.</li>
+<li>حركة تُكمل أكثر من خط تجمع قيمها كلها.</li>
 <li>الجولة تنتهي بامتلاء اللوحة، والفوز لأعلى مجموع في كل الجولات.</li></ol>
-<div class="values">${[[3, 2], [4, 4], [5, 7]].map(([n, v]) => `<div><span>${glyph('XOY'[n - 3]).repeat(n)}</span><b>${v} نقاط</b></div>`).join('').replace('2 نقاط', 'نقطتان')}</div>
+<div class="values">${[[3, 2, 'X'], [4, 4, 'O'], [5, 7, 'Y'], [6, 10, 'Z']].map(([n, v, s]) => `<div><span>${glyph(s).repeat(n)}</span><b>+${v}</b></div>`).join('')}</div>
 <div class="row"><button class="btn main" data-a="close">فهمت</button></div>`;
 
 const localRanks = () => {
@@ -99,7 +131,7 @@ const localRanks = () => {
 };
 const worldRanks = () => (top === null ? '<div class="empty"><p>جارٍ التحميل...</p></div>' : !top.length
   ? '<div class="empty"><h2>لا أحد في التصنيف بعد</h2><p>العب مباراة تصنيف لتكون الأول.</p><button class="btn main" data-a="ranked">ابحث عن خصم</button></div>'
-  : `<p class="hint">الترتيب حسب Payag ثم مجموع النقاط.${me && me.wins + me.draws + me.losses ? ` ترتيبك ${me.rank}.` : ''}</p><ol class="ranks world">${top.map((e) => `<li class="${me?.tag === e.tag ? 'mine' : ''}"><i>${e.rank}</i><span>${esc(e.name)}<small dir="ltr">${esc(e.tag)}</small></span><small>${e.points} نقطة</small><b>${e.payag}</b></li>`).join('')}</ol>`);
+  : `<p class="hint">الترتيب حسب Payag ثم مجموع الأهداف.${me && me.wins + me.draws + me.losses ? ` ترتيبك ${me.rank}.` : ''}</p><ol class="ranks world">${top.map((e) => `<li class="${me?.tag === e.tag ? 'mine' : ''}"><i>${e.rank}</i><span>${esc(e.name)}<small dir="ltr">${esc(e.tag)}</small></span><small>${goals(e.points)}</small><b>${e.payag}</b></li>`).join('')}</ol>`);
 function ranks() {
   const world = account.enabled() && rankTab === 'world';
   show('ranks', head('لوحة الصدارة') + `<div class="page">${account.enabled() ? `<div class="tabs"><button class="chip${world ? ' on' : ''}" data-a="tab" data-v="world">العالم</button><button class="chip${world ? '' : ' on'}" data-a="tab" data-v="local">هذا الجهاز</button></div>` : ''}<div id="ranklist">${world ? worldRanks() : localRanks()}</div></div>`);
@@ -116,7 +148,7 @@ function profileDialog() {
   ${me ? '<div class="row"><button class="btn quiet" data-a="signout">تسجيل الخروج</button><button class="btn quiet" data-a="delete-account">حذف الحساب</button></div>'
     : account.enabled() ? '<button class="btn" data-a="login">تسجيل الدخول للتصنيف العالمي</button>' : ''}`);
 }
-function loginDialog(why = 'الحساب يحفظ نقاط Payag وترتيبك العالمي وأصدقاءك، ويعمل على كل أجهزتك.') {
+function loginDialog(why = 'الحساب يحفظ رصيد Payag وترتيبك العالمي وأصدقاءك، ويعمل على كل أجهزتك.') {
   dialog(`<h2>تسجيل الدخول</h2><p>${why}</p><button class="btn main" data-a="google">المتابعة بحساب Google</button>
   <form data-f="email" novalidate><label class="field">أو برابط يصلك بالبريد<input id="mail" type="email" dir="ltr" autocomplete="email" placeholder="name@example.com"></label><button class="btn">أرسل رابط الدخول</button></form>
   <button class="btn quiet" data-a="close">ليس الآن</button>`);
@@ -149,26 +181,39 @@ function drawFriends() {
 
 // ---------- الإعداد ----------
 function openSetup(kind) {
-  const p = store.profile();
-  setup = { kind, mode: kind === 'league' ? '4' : '2', me: 0, seats: SYMBOLS.map((_, i) => ({ name: i ? `لاعب ${i + 1}` : p.name || 'لاعب 1', bot: kind === 'league' && i ? 2 : i === 1 ? 2 : 0 })) };
+  const p = store.profile(), { theme, ems } = store.prefs(), t = isTheme(theme) ? theme : 'classic';
+  setup = { kind, mode: kind === 'league' ? 'league' : '2', me: 0, theme: t, seats: SYMBOLS.map((_, i) => ({ name: i ? `لاعب ${i + 1}` : p.name || 'لاعب 1', em: ems[i] ?? null, bot: kind === 'league' && i ? 2 : i === 1 ? 2 : 0 })) };
   setup.seats.forEach((s, i) => { if (s.bot) s.name = `روبوت ${i + 1}`; });
-  drawSetup();
+  dressSetup(); drawSetup();
+}
+function dressSetup() {
+  dress(setup.theme, setup.seats.map((s) => s.em)).forEach((em, i) => (setup.seats[i].em = em));
+  store.savePrefs({ theme: setup.theme, ems: setup.seats.map((s) => s.em) });
 }
 function readSetup() {
   setup.seats.forEach((s, i) => { const el = document.getElementById('n' + i); if (el) s.name = el.value.trim() || (s.bot ? `روبوت ${i + 1}` : `لاعب ${i + 1}`); });
 }
 function drawSetup() {
-  const n = MODES[setup.mode].players, league = setup.kind === 'league';
-  show('setup', head(league ? 'دوري البطولة' : 'إعداد المباراة') + `<div class="page">
-  ${league ? '<p class="hint">4 لاعبين، 12 مباراة ذهاباً وإياباً، ثم النهائي العظيم بين الأول والثاني.</p>' : modePicker(setup.mode, 'mode')}
-  <div class="seats">${setup.seats.slice(0, n).map((s, i) => `<div class="seat s${SYMBOLS[i]}">${glyph(SYMBOLS[i])}
-    <input id="n${i}" maxlength="14" value="${esc(s.name)}" aria-label="اسم ${SYMBOLS[i]}">
-    <select id="b${i}" data-c="bot" data-v="${i}" aria-label="نوع ${SYMBOLS[i]}">${['بشري', ...LEVELS.slice(1).map((l) => 'روبوت ' + l)].map((t, k) => `<option value="${k}"${s.bot === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
-    <button class="chip${setup.me === i ? ' on' : ''}" data-a="me" data-v="${i}" aria-pressed="${setup.me === i}"${s.bot ? ' disabled' : ''}>هذا أنا</button></div>`).join('')}</div>
+  const n = seatCount(setup.mode), league = setup.kind === 'league', seats = setup.seats.slice(0, n);
+  show('setup', head(league ? 'دوري البطولة' : 'مباراة جديدة') + `<div class="page">
+  ${modePicker(setup.mode, 'mode', league ? 'only' : null)}
+  <h2>شكل القطع</h2>${themePicker(setup.theme, 'theme')}
+  <h2>اللاعبون</h2>
+  <div class="seats">${seats.map((s, i) => `<div class="seat s${SYMBOLS[i]}">${piece(s.em, SYMBOLS[i])}
+    <input id="n${i}" maxlength="14" value="${esc(s.name)}" aria-label="اسم اللاعب ${i + 1}">
+    <button class="chip${setup.me === i ? ' on' : ''}" data-a="me" data-v="${i}" aria-pressed="${setup.me === i}"${s.bot ? ' disabled' : ''}>هذا أنا</button>
+    <select id="b${i}" data-c="bot" data-v="${i}" aria-label="نوع اللاعب ${i + 1}">${['بشري', ...LEVELS.slice(1).map((l) => 'روبوت ' + l)].map((t, k) => `<option value="${k}"${s.bot === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
+    ${MODES[setup.mode]?.teams ? `<small class="side">فريق ${'AB'[teamOf(i)]}</small>` : ''}
+    ${setup.theme === 'classic' ? '' : strip(setup.theme, s.em, seats.map((x) => x.em), 'em', i + ':')}</div>`).join('')}</div>
   <p class="hint">النتائج تُحفظ في الملف الشخصي لصاحب «هذا أنا» فقط.</p>
   <button class="btn main big" data-a="${league ? 'start-league' : 'start-local'}">${league ? 'ابدأ الدوري' : 'ابدأ اللعب'}</button></div>`);
 }
-const modePicker = (cur, act, league = false) => `<div class="modes" role="group" aria-label="وضع اللعب">${[...Object.keys(MODES), ...(league ? ['league'] : [])].map((m) => `<button class="mode${m === cur ? ' on' : ''}${m === 'league' ? ' full' : ''}" data-a="${act}" data-v="${m}" aria-pressed="${m === cur}"><b>${MODE_NAMES[m]}</b><small>${MODE_INFO[m]}</small></button>`).join('')}</div>`;
+// league: null بلا دوري، 'also' مع الدوري، 'only' الدوري وحده
+function modePicker(cur, act, league = null) {
+  const kinds = KINDS.filter((k) => (isLeague(k.opts[0]) ? league : league !== 'only')), kind = kinds.find((k) => k.opts.includes(cur)), at = kind.opts.indexOf(cur);
+  return `<div class="modes">${kinds.length > 1 ? seg('عدد اللاعبين', kinds.map((k) => [act, k.opts[at] ?? k.opts[0], k.name, k === kind])) : ''}
+  ${kind.opts.length > 1 ? seg('الحجم', kind.opts.map((m) => [act, m, optName(m), m === cur])) : ''}<p class="hint">${modeInfo(cur)}</p></div>`;
+}
 
 // ---------- مباراة محلية ----------
 function play({ cfg, seats, saved = null, kind, me = null, title = '' }) {
@@ -187,15 +232,16 @@ function onLocal(ev) {
     // تُسجَّل النتيجة مرة واحدة فور النهاية، ثم تُعرض بعد لحظة تُرى فيها آخر حركة.
     const r = commitLocal();
     store.game.clear();
-    resultTimer = setTimeout(() => { sfx('win'); r(); }, ev.fives ? 1900 : 1100);
+    resultTimer = setTimeout(() => { sfx('win'); r(); }, ev.fives ? 2600 : 1100);
   } else store.game.save({ kind: ctx.kind, me: ctx.me, title: ctx.title, ...session.save() });
 }
 function commitLocal() {
   const st = session.state, seats = session.seats, res = results(st);
   if (ctx.kind === 'league') {
+    const { type } = League.next(L);
     L = League.record(L, st);
     settleLeague();
-    return () => resultScreen(st, seats, { league: true });
+    return () => resultScreen(st, seats, { league: type });
   }
   store.addScores(seats.flatMap((s, i) => (s.bot || !st.totals[i] ? [] : [{ name: s.name, score: st.totals[i] }])));
   if (ctx.me !== null) store.bump({ matches: 1, wins: !res.draw && res.winners.includes(ctx.me) ? 1 : 0 });
@@ -203,13 +249,13 @@ function commitLocal() {
 }
 
 function resultScreen(st, seats, { league, online, ranked, forfeit }) {
-  const r = outcome(st, forfeit), sym = (i) => seats[i].sym ?? SYMBOLS[i];
+  const r = outcome(st, forfeit), sym = (i) => seats[i].sym ?? SYMBOLS[i], art = (i) => piece(seats[i].em, sym(i));
   const title = r.draw ? 'تعادل!' : r.teams ? `فاز فريق ${teamOf(r.winners[0]) ? 'B' : 'A'}` : `فاز ${esc(seats[r.winners[0]].name)}`;
   show('result', `<section class="page result">
-  <div class="win-art">${(r.draw && !r.teams ? r.mvp : r.winners).map((i) => glyph(sym(i))).join('')}</div>
+  <div class="win-art">${(r.draw && !r.teams ? r.mvp : r.winners).map(art).join('')}</div>
   <h1>${title}</h1>${forfeit === null || forfeit === undefined ? '' : `<p>انسحب ${esc(seats[forfeit].name)}</p>`}${ranked ? `<p id="payag" class="gain">${payagLine()}</p>` : ''}
-  ${r.teams ? `<div class="teams">${r.teams.map((t, k) => `<div class="team${!r.draw && teamOf(r.winners[0]) === k ? ' won' : ''}"><span>${glyph(SYMBOLS[k])}${glyph(SYMBOLS[k + 2])} فريق ${'AB'[k]}</span><b>${t}</b></div>`).join('')}</div>` : ''}
-  <ol class="podium">${r.ranking.map((x) => `<li class="m${x.rank} s${sym(x.seat)}"><i>${x.rank}</i>${glyph(sym(x.seat))}<span>${esc(seats[x.seat].name)}${r.mvp.includes(x.seat) && x.total ? `<em class="crown">${icon('crown')} MVP</em>` : ''}</span><b>${x.total}</b></li>`).join('')}</ol>
+  ${r.teams ? `<div class="teams">${r.teams.map((t, k) => `<div class="team${!r.draw && teamOf(r.winners[0]) === k ? ' won' : ''}"><span>${art(k)}${art(k + 2)} فريق ${'AB'[k]}</span><b>${t}</b></div>`).join('')}</div>` : ''}
+  <ol class="podium">${r.ranking.map((x) => `<li class="m${x.rank} s${sym(x.seat)}"><i>${x.rank}</i>${art(x.seat)}<span>${esc(seats[x.seat].name)}${r.mvp.includes(x.seat) && x.total ? `<em class="crown">${icon('crown')} MVP</em>` : ''}${league === 'group' ? `<em class="crown" dir="ltr">+${payagFor(x.total, st.totals[1 - x.seat])} Payag</em>` : ''}</span><b>${x.total}<small>أهداف</small></b></li>`).join('')}</ol>
   <div class="row col">${league ? '<button class="btn main big" data-a="league-table">متابعة الدوري</button>'
     : ranked ? '<button class="btn main big" data-a="ranked">خصم جديد</button><button class="btn" data-a="leave">القائمة الرئيسية</button>'
     : online ? '<div id="rematch"></div><button class="btn" data-a="leave">مغادرة الغرفة</button>'
@@ -221,15 +267,16 @@ function resultScreen(st, seats, { league, online, ranked, forfeit }) {
 }
 
 // ---------- الدوري ----------
-const leagueLabel = (n) => ({ group: `المباراة ${n.index + 1} من 12`, playoff: 'مباراة فاصلة على التأهل', final: 'النهائي العظيم، 3 جولات' }[n.type]);
-const nm = (D, id) => `${glyph(SYMBOLS[id])}<span>${esc(D.players[id].name)}</span>`;
+const leagueLabel = (D, n) => ({ group: `المباراة ${n.index + 1} من ${D.matches.length}`, playoff: 'مباراة فاصلة على التأهل', final: 'النهائي العظيم' }[n.type]);
+const lp = (D, id) => piece(D.players[id].em, SYMBOLS[id]);
+const nm = (D, id) => `${lp(D, id)}<span>${esc(D.players[id].name)}</span>`;
 const champHtml = (D, action) => {
   const a = League.awards(D), who = (l) => l.map((i) => esc(D.players[i].name)).join(' و');
-  return `<section class="champ"><div class="win-art">${glyph(SYMBOLS[a.champion])}</div><h2>${icon('crown')} البطل ${who([a.champion])}</h2><p>الوصيف ${who([a.runnerUp])}، نتيجة النهائي ${Math.max(...D.final.score)} - ${Math.min(...D.final.score)}</p>
+  return `<section class="champ"><div class="win-art">${lp(D, a.champion)}</div><h2>${icon('crown')} البطل ${who([a.champion])}</h2><p>الوصيف ${who([a.runnerUp])}، نتيجة النهائي ${Math.max(...D.final.score)} - ${Math.min(...D.final.score)}</p>
     <div class="medals"><div>${icon('star')}<b>نامدار</b><small>أكثر ربطات خماسية</small><span>${a.namdar.length ? `${who(a.namdar)} (${a.fives[a.namdar[0]]})` : 'لا خماسيات في البطولة'}</span></div>
-    <div>${icon('bolt')}<b>پهلوان</b><small>أعلى مجموع نقاط</small><span>${who(a.pahlawan)} (${a.points[a.pahlawan[0]]})</span></div></div>${action}</section>`;
+    <div>${icon('bolt')}<b>پهلوان</b><small>أعلى مجموع أهداف</small><span>${who(a.pahlawan)} (${a.points[a.pahlawan[0]]})</span></div></div>${action}</section>`;
 };
-const standings = (D) => `<table class="standings"><thead><tr><th>اللاعب</th><th>Payag</th><th>نقاط</th><th class="x">لعب</th><th class="x">ف</th><th class="x">ت</th><th class="x">خ</th></tr></thead>
+const standings = (D) => `<table class="standings"><thead><tr><th>اللاعب</th><th>Payag</th><th>أهداف</th><th class="x">لعب</th><th class="x">ف</th><th class="x">ت</th><th class="x">خ</th></tr></thead>
   <tbody>${League.table(D).rows.map((r, i) => `<tr class="${i < 2 ? 'q' : ''}"><td class="s${SYMBOLS[r.id]}"><div>${nm(D, r.id)}</div></td><td class="payag">${r.payag}</td><td class="pts">${r.points}</td><td class="x">${r.played}</td><td class="x">${r.win}</td><td class="x">${r.draw}</td><td class="x">${r.loss}</td></tr>`).join('')}</tbody></table>
   <ul class="fixtures">${[...D.matches.map((m, i) => ({ ...m, n: i + 1 })), ...D.playoffs.map((m) => ({ ...m, n: 'فاصلة' })), ...(D.final ? [{ ...D.final, n: 'النهائي' }] : [])].map((m) => `<li class="${m.score ? 'done' : ''}"><i>${m.n}</i><span>${esc(D.players[m.p[0]].name)}</span><b dir="rtl">${m.score ? `${m.score[0]} : ${m.score[1]}` : '-'}</b><span>${esc(D.players[m.p[1]].name)}</span></li>`).join('')}</ul>`;
 const versus = (D, p) => `<div class="vs"><span class="s${SYMBOLS[p[0]]}">${nm(D, p[0])}</span><i>ضد</i><span class="s${SYMBOLS[p[1]]}">${nm(D, p[1])}</span></div>`;
@@ -243,7 +290,7 @@ function leagueScreen() {
   const resume = store.game.load()?.kind === 'league';
   show('league', head('دوري البطولة') + `<div class="page wide">
   ${done ? champHtml(L, '<button class="btn main big" data-a="new-league">دوري جديد</button>')
-    : `<section class="nextm"><small>${leagueLabel(n)}</small>${versus(L, n.p)}
+    : `<section class="nextm"><small>${leagueLabel(L, n)}</small>${versus(L, n.p)}
       <div class="row">${resume ? '<button class="btn main" data-a="continue">متابعة المباراة</button>' : `<button class="btn main" data-a="play-league">${bots ? 'شاهد المباراة' : 'العب المباراة'}</button>${bots ? '<button class="btn" data-a="sim-league">نتيجة فورية</button>' : ''}`}</div></section>`}
   ${standings(L)}
   ${done ? '' : '<button class="btn quiet" data-a="end-league">إنهاء الدوري وحذفه</button>'}</div>`);
@@ -251,9 +298,9 @@ function leagueScreen() {
 // شاشة الدوري أونلاين بين المباريات، وبعد النهائي.
 function onlineLeague(m) {
   const D = m.league, n = League.next(D), done = n.type === 'done';
-  const pairs = done ? [] : n.type === 'group' ? [n.index, n.index + 1].filter((i) => i < 12).map((i) => D.matches[i].p) : [n.p];
+  const pairs = League.wave(D).map((m) => m.p);
   show('oleague', head('دوري البطولة', 'leave') + `<div class="page wide">
-  ${done ? champHtml(D, '<div id="rematch"></div>') : `<section class="nextm"><small>${n.type === 'group' ? 'المباراتان التاليتان' : leagueLabel(n)}</small>${pairs.map((p) => versus(D, p)).join('')}<p id="wave"></p></section>`}
+  ${done ? champHtml(D, '<div id="rematch"></div>') : `<section class="nextm"><small>${pairs.length > 1 ? 'المباراتان التاليتان' : leagueLabel(D, n)}</small>${pairs.map((p) => versus(D, p)).join('')}<p id="wave"></p></section>`}
   ${standings(D)}</div>`);
   if (done) drawRematch();
   else every(() => { const e = document.getElementById('wave'); if (e) e.textContent = `تبدأ بعد ${Math.ceil(remote.waveIn() / 1000)}`; });
@@ -272,7 +319,7 @@ function settleLeague() {
 function leagueMatch() {
   const n = League.next(L);
   const seats = n.p.map((id) => ({ ...L.players[id], sym: SYMBOLS[id] }));
-  return { n, cfg: LEAGUE_MODES[n.type], seats, me: L.me !== null && n.p.includes(L.me) ? n.p.indexOf(L.me) : null, title: { group: `المباراة ${n.index + 1} من 12`, playoff: 'مباراة فاصلة', final: 'النهائي العظيم' }[n.type] };
+  return { n, cfg: LEAGUE_MODES[n.type], seats, me: L.me !== null && n.p.includes(L.me) ? n.p.indexOf(L.me) : null, title: leagueLabel(L, n) };
 }
 
 // ---------- الأونلاين ----------
@@ -290,15 +337,25 @@ function leaveOnline() {
 
 function onlineScreen() {
   if (!onlineOk) return show('online', head('اللعب أونلاين') + '<div class="page"><div class="empty"><h2>هذه نسخة تجريبية بلا خادم</h2><p>اللعب أونلاين يعمل في موقع اللعبة بعد نشره. اللعب على الجهاز ودوري البطولة متاحان هنا بالكامل.</p><button class="btn main" data-a="local">العب على هذا الجهاز</button></div></div>');
-  setup = { kind: 'online', mode: setup?.kind === 'online' ? setup.mode : '2' };
-  const p = store.profile();
+  const p = store.profile(), typed = document.getElementById('code')?.value, scan = !!navigator.mediaDevices?.getUserMedia;
   show('online', head('اللعب أونلاين') + `<div class="page">
   <label class="field">اسمك<input id="oname" maxlength="14" value="${esc(p.name)}" placeholder="اكتب اسمك" autocomplete="nickname"></label>
-  <form class="joinbox" data-f="join" novalidate><label class="field" for="code">لديك رمز غرفة؟</label><div class="row"><input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="00000" dir="ltr" autocomplete="off" value="${pendingCode ?? ''}"><button class="btn main">انضم</button></div></form>
-  <h2>أو ابدأ غرفة</h2>${modePicker(setup.mode, 'omode', true)}
   <button class="btn main big" data-a="create">أنشئ غرفة لأصدقائك</button>
-  ${setup.mode === 'league' ? '' : '<button class="btn" data-a="quick">خصم عشوائي</button>'}
-  ${account.enabled() ? `<section class="ranked"><div><h2>التصنيف العالمي</h2><p>واحد ضد واحد، جولتان. الفوز 4 Payag والتعادل 1.</p></div><button class="btn" data-a="ranked">ابحث عن خصم</button></section>` : ''}</div>`);
+  <p class="hint">تختار الوضع واللوحة وشكل القطع داخل الغرفة.</p>
+  <form class="joinbox" data-f="join" novalidate><label class="field" for="code">انضم برمز الغرفة</label><div class="row"><input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="00000" dir="ltr" autocomplete="off" value="${pendingCode ?? typed ?? ''}"><button class="btn">انضم</button>${scan ? `<button type="button" class="ib" data-a="scan" aria-label="امسح رمز QR">${icon('scan')}</button>` : ''}</div></form>
+  <section class="pub"><div class="row"><h2>غرف عامة</h2><button class="chip" data-a="quick-menu">خصم عشوائي</button></div><div id="rooms"></div></section>
+  ${account.enabled() ? `<section class="ranked"><div><h2>التصنيف العالمي</h2><p>واحد ضد واحد، 3 جولات. الفوز 4 Payag والتعادل 1.</p></div><button class="btn" data-a="ranked">ابحث عن خصم</button></section>` : ''}</div>`);
+  drawRooms();
+  const poll = () => { if (!document.hidden && (!net || net.ready)) { connect(); net.send({ t: 'rooms' }); } };
+  connect(); if (net.ready) poll(); else net.send({ t: 'rooms' });
+  countdown = setInterval(poll, 5000);
+}
+let rooms = null;
+function drawRooms() {
+  const box = document.getElementById('rooms');
+  if (!box) return;
+  box.innerHTML = rooms === null ? '<p class="hint">جارٍ التحميل...</p>' : !rooms.length ? '<p class="hint">لا غرف عامة الآن. أنشئ غرفة واجعلها عامة ليراها الجميع.</p>'
+    : `<ul class="flist">${rooms.map((r) => `<li><span>${esc(r.host)}<small>${modeName(r.mode)}</small></span><small>${r.taken} من ${r.seats}</small><button class="chip on" data-a="join-room" data-v="${esc(r.code)}">انضم</button></li>`).join('')}</ul>`;
 }
 function queueScreen() {
   queued ??= Date.now();
@@ -351,6 +408,7 @@ function go(msg) {
 
 function onNet(m) {
   if (m.t === 'me') return onMe(m);
+  if (m.t === 'rooms') { rooms = m.list; return drawRooms(); }
   if (m.t === 'top') { top = m.list; if (screen === 'ranks') ranks(); return; }
   if (m.t === 'friends') { friends = m.list; if (screen === 'friends') drawFriends(); return; }
   if (m.t === 'invited') return toast(`أُرسلت الدعوة إلى ${m.name}`);
@@ -373,7 +431,7 @@ function onNet(m) {
     if (status === 'replaced') { net = null; remote = null; toast('فُتحت اللعبة في نافذة أخرى'); home(); }
     return;
   }
-  if (m.t === 'error') return toast({ noroom: 'لا توجد غرفة بهذا الرمز', full: 'الغرفة ممتلئة', busy: 'الخادم مزدحم، حاول لاحقاً', empty: 'أكمل المقاعد بأصدقاء أو روبوتات أولاً', crowded: 'عدد اللاعبين أكبر من هذا الوضع', slow: 'محاولات كثيرة، انتظر دقيقة', login: 'سجّل الدخول أولاً', nodb: 'الحسابات غير مفعّلة على هذا الخادم', notag: 'لا يوجد لاعب بهذا المعرّف', dbfail: 'تعذر الوصول إلى الحسابات، حاول بعد قليل', notsaved: 'لم تُحفظ نتيجة التصنيف بسبب عطل في الخادم' }[m.code] ?? 'حدث خطأ');
+  if (m.t === 'error') return toast({ noroom: 'لا توجد غرفة بهذا الرمز', full: 'الغرفة ممتلئة', busy: 'الخادم مزدحم، حاول لاحقاً', taken: 'اختاره لاعب آخر', empty: 'أكمل المقاعد بأصدقاء أو روبوتات أولاً', crowded: 'عدد اللاعبين أكبر من هذا الوضع', slow: 'محاولات كثيرة، انتظر دقيقة', login: 'سجّل الدخول أولاً', nodb: 'الحسابات غير مفعّلة على هذا الخادم', notag: 'لا يوجد لاعب بهذا المعرّف', dbfail: 'تعذر الوصول إلى الحسابات، حاول بعد قليل', notsaved: 'لم تُحفظ نتيجة التصنيف بسبب عطل في الخادم' }[m.code] ?? 'حدث خطأ');
   if (m.t === 'left') { if (remote) remote.msg = null; if (m.kicked) toast('أخرجك المضيف من الغرفة'); if (['lobby', 'game', 'result', 'oleague'].includes(screen) && !session) onlineScreen(); return; }
   if (m.t === 'chat') { if (!muted.has(m.from) && remote?.msg) { bubble(m); sfx('chat'); } return; }
   if (m.t === 'room') onRoom(m);
@@ -384,7 +442,8 @@ function onRoom(m) {
   const prev = remote.msg;
   remote.set(m); remote.checked = true;
   pendingCode = null; queued = null;
-  if (!m.ranked && location.hash !== '#' + m.code) history.replaceState(null, '', '#' + m.code);
+  if (!prev) toastEl.hidden = true;
+  if (!m.ranked && location.search !== '?room=' + m.code) history.replaceState(null, '', location.pathname + '?room=' + m.code);
   if (m.phase === 'lobby') return lobby();
   const you = m.you >= 0 ? m.you : null;
   if (m.league && !m.match) { // بين مباريات الدوري أو بعد نهايته
@@ -405,7 +464,7 @@ function onRoom(m) {
       store.savePrefs({ lastMid: m.mid });
       store.bump({ matches: 1, wins: !r.draw && r.winners.includes(you) ? 1 : 0 });
     }
-    resultTimer = setTimeout(() => { sfx('win'); resultScreen(remote.msg.match, remote.msg.seats, { online: true, ranked: m.ranked, forfeit: m.forfeit }); if (!m.ranked) drawRematch(); }, m.event?.fives ? 1900 : 1100);
+    resultTimer = setTimeout(() => { sfx('win'); resultScreen(remote.msg.match, remote.msg.seats, { online: true, ranked: m.ranked, forfeit: m.forfeit }); if (!m.ranked) drawRematch(); }, m.event?.fives ? 2600 : 1100);
   }
 }
 // في التصنيف يفوز الباقي إذا انسحب خصمه، مهما كانت النقاط.
@@ -427,24 +486,67 @@ function drawRematch() {
 }
 
 function lobby() {
-  const m = remote.msg, host = m.you >= 0 && m.host === m.you, teams = !!MODES[m.mode]?.teams;
+  const m = remote.msg, host = m.you >= 0 && m.host === m.you, teams = !!MODES[m.mode]?.teams, mine = m.seats[m.you], ems = m.seats.map((s) => s.em);
   show('lobby', head(m.public ? 'خصم عشوائي' : 'غرفة اللعب', 'leave') + `<div class="page">
   ${m.public ? '<p class="hint" id="auto">نبحث عن لاعبين. تبدأ المباراة تلقائياً عند اكتمال العدد.</p>'
-    : `<section class="code"><small>رمز الغرفة</small><b dir="ltr">${m.code}</b><div class="row"><button class="btn main" data-a="share">أرسل الدعوة</button><button class="btn" data-a="copy">انسخ الرابط</button></div>${me ? '<button class="btn" data-a="invite-list">ادعُ صديقاً متصلاً</button>' : ''}</section>`}
-  ${host && !m.public ? modePicker(m.mode, 'rmode', true) : `<p class="hint">${MODE_NAMES[m.mode]}، ${MODE_INFO[m.mode]}</p>`}
-  <div class="seats">${m.seats.map((s, i) => `<div class="seat s${SYMBOLS[i]}${s.id || s.bot ? '' : ' free'}">${glyph(SYMBOLS[i])}
+    : `<section class="code"><div class="qr" role="img" aria-label="رمز QR للانضمام">${qr(invite())}</div><div><small>رمز الغرفة</small><b dir="ltr">${m.code}</b><small>امسحه بالكاميرا أو أرسل الرابط</small></div>
+      <div class="sh"><button class="btn main" data-a="share">${icon('share')} أرسل الدعوة</button><a class="btn" href="https://wa.me/?text=${encodeURIComponent(`العب معي X·O·Y·Z! رمز الغرفة ${m.code}\n${invite()}`)}" target="_blank" rel="noopener">${icon('whatsapp')} واتساب</a><button class="btn" data-a="copy" aria-label="انسخ الرابط">${icon('copy')}</button></div>
+      ${me ? '<button class="btn sh" data-a="invite-list">ادعُ صديقاً متصلاً</button>' : ''}</section>`}
+  <h2>اللاعبون</h2>
+  <div class="seats">${m.seats.map((s, i) => `<div class="seat s${SYMBOLS[i]}${s.id || s.bot ? '' : ' free'}">${host && s.bot && m.theme !== 'classic' ? `<button class="pick" data-a="bot-em" data-v="${i}" aria-label="غيّر رمز ${esc(s.name)}">${piece(s.em, SYMBOLS[i])}</button>` : piece(s.em, SYMBOLS[i])}
     <span class="sname">${s.id || s.bot ? esc(s.name) : 'مقعد فارغ'}<small>${[teams ? `فريق ${'AB'[teamOf(i)]}` : '', i === m.you ? 'أنت' : '', i === m.host ? 'المضيف' : '', s.id && !s.on ? 'انقطع' : '', s.bot ? LEVELS[s.bot] : ''].filter(Boolean).join('، ')}</small></span>
     ${!s.id && !s.bot && i !== m.you ? `<button class="chip" data-a="sit" data-v="${i}">اجلس هنا</button>` : ''}
-    ${host && !s.id ? `<select id="r${i}" data-c="rbot" data-v="${i}" aria-label="روبوت في المقعد ${i + 1}">${['بلا روبوت', ...LEVELS.slice(1).map((l) => 'روبوت ' + l)].map((t, k) => `<option value="${k}"${s.bot === k ? ' selected' : ''}>${t}</option>`).join('')}</select>` : ''}
-    ${host && s.id && i !== m.you ? `<button class="chip" data-a="kick" data-v="${i}">إخراج</button>` : ''}</div>`).join('')}</div>
+    ${host && !m.public && !s.id ? `<select id="r${i}" data-c="rbot" data-v="${i}" aria-label="روبوت في المقعد ${i + 1}">${['بلا روبوت', ...LEVELS.slice(1).map((l) => 'روبوت ' + l)].map((t, k) => `<option value="${k}"${s.bot === k ? ' selected' : ''}>${t}</option>`).join('')}</select>` : ''}
+    ${host && s.id && i !== m.you ? `<button class="chip" data-a="kick" data-v="${i}">إخراج</button>` : ''}
+    ${i === m.you && m.theme !== 'classic' ? strip(m.theme, mine.em, ems, 'r-em') : ''}</div>`).join('')}</div>
   ${m.watching ? `<p class="hint">يشاهد الآن: ${m.watching}</p>` : ''}
-  ${host ? `<button class="btn main big" data-a="start-room">ابدأ المباراة</button>` : m.public ? '' : '<p class="hint">المضيف يبدأ المباراة.</p>'}</div>`);
+  ${host && !m.public ? `<button class="btn main big" data-a="start-room">ابدأ المباراة</button>
+    <h2>الوضع</h2>${modePicker(m.mode, 'rmode', 'also')}
+    <h2>شكل القطع</h2>${themePicker(m.theme, 'r-theme')}
+    <h2>من يرى الغرفة؟</h2>${seg('من يرى الغرفة', [['open', '', 'أصدقائي بالرمز', !m.open], ['open', '1', 'عامة للجميع', m.open]])}`
+    : `<p class="hint">${modeName(m.mode)}. ${modeInfo(m.mode)}${m.public ? '' : ' المضيف يبدأ المباراة.'}</p>`}</div>`);
   if (m.startIn !== null) every(() => { const e = document.getElementById('auto'); if (e) e.textContent = `اكتمل اللاعبون، نبدأ بعد ${Math.ceil(remote.startIn() / 1000)}`; });
 }
-const invite = () => `${location.origin}${location.pathname}#${remote.msg.code}`;
+const invite = () => `${base()}${location.pathname}?room=${remote.msg.code}`;
+let qrMade = {};
+function qr(text) {
+  if (qrMade.text === text) return qrMade.svg;
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount();
+  let d = '';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+  qrMade = { text, svg: `<svg viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><path d="${d}"/></svg>` };
+  return qrMade.svg;
+}
+// رمز الغرفة من رابط دعوة أو من الرقم وحده.
+const codeIn = (t) => /(?:[?&]room=|#)(\d{5})(?!\d)/.exec(t)?.[1] ?? /^\s*(\d{5})\s*$/.exec(t)?.[1] ?? null;
+async function scanCode() {
+  if (!saveOnlineName()) return;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+  catch { return toast('لم يُسمح باستخدام الكاميرا. اكتب الرمز بدلاً من ذلك'); }
+  const stop = () => stream.getTracks().forEach((t) => t.stop());
+  dialog('<h2>وجّه الكاميرا إلى رمز QR</h2><video class="cam" playsinline muted autoplay></video><button class="btn" data-a="close">إلغاء</button>');
+  const video = dlg.querySelector('video'), cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
+  video.srcObject = stream;
+  let read;
+  try { read = (await import('./vendor/jsqr.js')).default; } catch { stop(); closeDialog(); return toast('تعذر تشغيل القارئ. اكتب الرمز بدلاً من ذلك'); }
+  const look = () => {
+    if (!video.isConnected || !dlg.open) return stop();
+    if (video.videoWidth) {
+      const k = Math.min(1, 640 / video.videoWidth);
+      cv.width = video.videoWidth * k; cv.height = video.videoHeight * k;
+      g.drawImage(video, 0, 0, cv.width, cv.height);
+      const hit = read(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height), code = hit && codeIn(hit.data);
+      if (code) { stop(); closeDialog(); return go({ t: 'join', code }); }
+    }
+    setTimeout(look, 150);
+  };
+  look();
+}
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast('نُسخ الرابط'); }
-  catch { dialog(`<h2>رابط الدعوة</h2><input id="link" dir="ltr" readonly value="${esc(text)}"><div class="row"><button class="btn" data-a="close">إغلاق</button></div>`); document.getElementById('link').select(); }
+  catch { dialog(`<h2>انسخ الرابط</h2><input id="link" dir="ltr" readonly value="${esc(text)}"><div class="row"><button class="btn" data-a="close">إغلاق</button></div>`); document.getElementById('link').select(); }
 }
 function bubble(m) {
   const at = (m.seat >= 0 && document.querySelector(`.card[data-seat="${m.seat}"]`)) || null;
@@ -456,6 +558,19 @@ function bubble(m) {
 }
 
 // ---------- الأوامر ----------
+function applyLook() {
+  const { look } = store.prefs();
+  if (look === 'auto') delete document.documentElement.dataset.look; else document.documentElement.dataset.look = look;
+  document.querySelectorAll('meta[name=theme-color]').forEach((m) => (m.content = getComputedStyle(document.body).backgroundColor));
+}
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', applyLook);
+// اختيار رمز يحمله لاعب خارج الظهور يبدّلهما، فلا يتكرر رمز.
+function swapEm(i, id) {
+  const j = setup.seats.findIndex((s) => s.em === id);
+  if (j >= 0) setup.seats[j].em = setup.seats[i].em;
+  setup.seats[i].em = id;
+  store.savePrefs({ ems: setup.seats.map((s) => s.em) });
+}
 const setSoundPref = (v) => { store.savePrefs({ sound: v }); setSound(v); };
 const A = {
   home, ranks: openRanks, close: closeDialog,
@@ -479,45 +594,61 @@ const A = {
     net.send({ t: 'invite', tag: v });
   },
   'join-invite': (v) => { closeDialog(); if (session) home(); go({ t: 'join', code: v }); },
-  ranked: () => { if (!needAccount('مباريات التصنيف تحتاج حساباً لحفظ نقاط Payag.')) return; withAccount({ t: 'ranked' }); remote.msg = null; queueScreen(); },
+  ranked: () => { if (!needAccount('مباريات التصنيف تحتاج حساباً لحفظ رصيد Payag.')) return; withAccount({ t: 'ranked' }); remote.msg = null; queueScreen(); },
   unranked: () => { net?.send({ t: 'unranked' }); queued = null; onlineScreen(); },
-  mode: (v) => { readSetup(); setup.mode = v; if (setup.me >= MODES[v].players) setup.me = null; drawSetup(); },
+  mode: (v) => { readSetup(); setup.mode = v; if (setup.me >= seatCount(v)) setup.me = null; drawSetup(); },
+  theme: (v) => { readSetup(); setup.theme = v; dressSetup(); drawSetup(); },
+  em: (v) => { readSetup(); const [i, id] = v.split(':'); swapEm(+i, id); drawSetup(); },
   me: (v) => { readSetup(); setup.me = setup.me === +v ? null : +v; const n = store.profile().name; if (setup.me !== null && n && AUTO.test(setup.seats[setup.me].name)) setup.seats[setup.me].name = n; drawSetup(); },
   'start-local': () => { readSetup(); store.game.clear(); play({ cfg: MODES[setup.mode], seats: setup.seats.slice(0, MODES[setup.mode].players).map((s) => ({ ...s })), kind: 'local', me: setup.me }); },
   continue: () => { const g = store.game.load(); if (!g) return home(); if (g.kind === 'league') L = store.league.load(); play({ ...g, saved: g }); },
   again: () => { const { cfg, seats } = session; play({ cfg, seats, ...ctx }); },
   cell: (v) => (session ?? remote)?.place(+v),
   undo: () => session.undo(), pause: () => session.pause(), resume: () => session.resume(), 'next-round': () => session.nextRound(),
-  menu: () => {
-    const on = store.prefs().sound, snd = `<button class="btn" data-a="sound">${icon(on ? 'sound' : 'mute')} ${on ? 'كتم الصوت' : 'تشغيل الصوت'}</button>`;
-    dialog(`<h2>القائمة</h2><div class="row col">${session
-      ? `<button class="btn" data-a="m-round">إعادة الجولة</button><button class="btn" data-a="m-match">إعادة اللعبة</button>${snd}<button class="btn" data-a="rules">طريقة اللعب</button><button class="btn" data-a="m-home">القائمة الرئيسية</button>`
-      : `${snd}<button class="btn" data-a="m-mute">كتم لاعب</button><button class="btn" data-a="rules">طريقة اللعب</button><button class="btn" data-a="leave">مغادرة المباراة</button>`}<button class="btn main" data-a="close">إغلاق</button></div>`);
+  menu: () => dialog(`<h2>القائمة</h2><div class="row col">${session
+    ? '<button class="btn" data-a="m-round">إعادة الجولة</button><button class="btn" data-a="m-match">إعادة اللعبة</button>'
+    : '<button class="btn" data-a="m-mute">كتم لاعب</button>'}<button class="btn" data-a="rules">القواعد</button><button class="btn" data-a="settings">الصوت والمظهر</button><button class="btn" data-a="${session ? 'm-home' : 'leave'}">${session ? 'خروج إلى الرئيسية' : 'مغادرة المباراة'}</button><button class="btn main" data-a="close">متابعة اللعب</button></div>`),
+  settings: () => {
+    const { sound, look } = store.prefs();
+    dialog(`<h2>الإعدادات</h2><h3>الصوت</h3>${seg('الصوت', [['sound', '1', 'يعمل', sound], ['sound', '', 'صامت', !sound]])}<h3>المظهر</h3>${seg('المظهر', [['look', 'auto', 'حسب الجهاز', look === 'auto'], ['look', 'light', 'فاتح', look === 'light'], ['look', 'dark', 'داكن', look === 'dark']])}<button class="btn main" data-a="close">تم</button>`);
   },
-  sound: () => { setSoundPref(!store.prefs().sound); A.menu(); },
-  'm-round': async () => { if (await ask('إعادة الجولة؟', 'تُحذف نقاط هذه الجولة وتبدأ من جديد.', 'أعد الجولة')) session?.restartRound(); },
-  'm-match': async () => { if (await ask('إعادة اللعبة؟', 'تعود كل النقاط إلى الصفر.', 'أعد اللعبة')) session?.restartMatch(); },
+  sound: (v) => { setSoundPref(!!v); A.settings(); },
+  look: (v) => { store.savePrefs({ look: v }); applyLook(); A.settings(); },
+  'm-round': async () => { if (await ask('إعادة الجولة؟', 'تُحذف أهداف هذه الجولة وتبدأ من جديد.', 'أعد الجولة')) session?.restartRound(); },
+  'm-match': async () => { if (await ask('إعادة اللعبة؟', 'تعود كل الأهداف إلى الصفر.', 'أعد اللعبة')) session?.restartMatch(); },
   'm-home': async () => { if (await ask('الخروج إلى القائمة؟', 'تبقى المباراة محفوظة، ويمكنك متابعتها لاحقاً.', 'اخرج')) home(); },
   'm-mute': () => { const m = remote.msg; dialog(`<h2>كتم رسائل لاعب</h2><div class="row col">${m.seats.filter((s, i) => s.id && i !== m.you).map((s) => `<button class="btn" data-a="mute" data-v="${esc(s.id)}">${icon(muted.has(s.id) ? 'mute' : 'sound')} ${esc(s.name)}${muted.has(s.id) ? ' (مكتوم)' : ''}</button>`).join('') || '<p>لا لاعبين آخرين.</p>'}<button class="btn main" data-a="close">تم</button></div>`); },
   mute: (v) => { muted.has(v) ? muted.delete(v) : muted.add(v); A['m-mute'](); },
   chat: () => dialog(`<div class="quick">${QUICK.map((q, k) => `<button class="btn${k < 8 ? ' emo' : ''}" data-a="say" data-v="${k}">${q}</button>`).join('')}</div>`),
   say: (v) => { net.send({ t: 'chat', k: +v }); closeDialog(); },
 
-  'start-league': () => { readSetup(); L = League.createLeague(setup.seats.map((s) => ({ ...s })), setup.me); store.league.save(L); if (store.game.load()?.kind === 'league') store.game.clear(); leagueScreen(); },
+  'start-league': () => { readSetup(); L = League.createLeague(setup.seats.slice(0, seatCount(setup.mode)).map((s) => ({ ...s })), setup.me); store.league.save(L); if (store.game.load()?.kind === 'league') store.game.clear(); leagueScreen(); },
   'play-league': () => { const m = leagueMatch(); play({ ...m, kind: 'league' }); },
   'sim-league': () => { const m = leagueMatch(); L = League.record(L, simulate(m.cfg, m.seats.map((s) => s.bot))); settleLeague(); leagueScreen(); },
   'new-league': () => { store.league.clear(); openSetup('league'); },
   'end-league': async () => { if (await ask('حذف الدوري؟', 'تُحذف كل نتائجه ولا يُضاف شيء إلى ملفك.', 'احذف')) { store.league.clear(); if (store.game.load()?.kind === 'league') store.game.clear(); home(); } },
 
-  omode: (v) => { const n = document.getElementById('oname').value, c = document.getElementById('code').value; setup.mode = v; onlineScreen(); document.getElementById('oname').value = n; document.getElementById('code').value = c; },
-  create: () => saveOnlineName() && go({ t: 'create', mode: setup.mode }),
-  quick: () => saveOnlineName() && go({ t: 'quick', mode: setup.mode }),
+  create: () => { if (!saveOnlineName()) return; const { roomMode, theme } = store.prefs(); go({ t: 'create', mode: KINDS.some((k) => k.opts.includes(roomMode)) ? roomMode : '2', theme }); },
+  'quick-menu': () => saveOnlineName() && dialog(`<h2>خصم عشوائي</h2><p>تبدأ المباراة حين يكتمل العدد.</p><div class="row col">${['2', '3', '4', '4t'].map((m) => `<button class="btn" data-a="quick" data-v="${m}">${KINDS.find((k) => k.opts.includes(m)).name}</button>`).join('')}<button class="btn quiet" data-a="close">إلغاء</button></div>`),
+  quick: (v) => { closeDialog(); go({ t: 'quick', mode: v }); },
+  'join-room': (v) => saveOnlineName() && go({ t: 'join', code: v }),
+  scan: scanCode,
+  'r-theme': (v) => { store.savePrefs({ theme: v }); net.send({ t: 'theme', theme: v }); },
+  'r-em': (v) => net.send({ t: 'emblem', em: v }),
+  'bot-em': (v) => { const m = remote.msg; dialog(`<h2>رمز ${esc(m.seats[v].name)}</h2><div class="grid">${strip(m.theme, m.seats[v].em, m.seats.map((s) => s.em), 'bot-set', v + ':')}</div><button class="btn" data-a="close">إلغاء</button>`, true); },
+  'bot-set': (v) => { const [seat, em] = v.split(':'); closeDialog(); net.send({ t: 'emblem', seat: +seat, em }); },
+  open: (v) => net.send({ t: 'open', open: !!v }),
   'invite-list': () => { net.send({ t: 'friends' }); const on = (friends ?? []).filter((f) => f.on); dialog(`<h2>ادعُ صديقاً</h2><div class="row col">${on.map((f) => `<button class="btn" data-a="invite" data-v="${esc(f.tag)}">${esc(f.name)}</button>`).join('') || '<p>لا أصدقاء متصلون الآن.</p>'}<button class="btn main" data-a="close">إغلاق</button></div>`); },
   sit: (v) => net.send({ t: 'sit', seat: +v }), kick: (v) => net.send({ t: 'kick', seat: +v }),
-  rmode: (v) => net.send({ t: 'mode', mode: v }), 'start-room': () => net.send({ t: 'start' }),
+  rmode: (v) => { store.savePrefs({ roomMode: v }); net.send({ t: 'mode', mode: v }); }, 'start-room': () => net.send({ t: 'start' }),
   rematch: () => net.send({ t: 'rematch', yes: true }), 'back-in': () => net.send({ t: 'back' }),
   copy: () => copy(invite()),
   share: async () => { if (!navigator.share) return copy(invite()); try { await navigator.share({ title: 'X·O·Y·Z', text: `العب معي! رمز الغرفة ${remote.msg.code}`, url: invite() }); } catch (e) { if (e.name !== 'AbortError') copy(invite()); } },
+  'share-game': async () => {
+    const url = base() + location.pathname;
+    if (!navigator.share) return copy(url);
+    try { await navigator.share({ title: 'X·O·Y·Z', text: 'جرّب لعبة X·O·Y·Z والعب معي', url }); } catch (e) { if (e.name !== 'AbortError') copy(url); }
+  },
   leave: async () => {
     const playing = remote?.msg?.phase === 'play' && remote.msg.you >= 0;
     if (playing && !(await ask('مغادرة المباراة؟', remote.msg.ranked ? 'تُحسب عليك خسارة.' : 'يكمل روبوت مكانك ولا يمكنك استعادة مقعدك.', 'غادر'))) return;
@@ -580,7 +711,8 @@ if ('serviceWorker' in navigator && onlineOk) {
 }
 
 setSound(store.prefs().sound);
-const code = /^#\d{5}$/.test(location.hash) ? location.hash.slice(1) : null;
+applyLook();
+const code = codeIn(location.search + location.hash);
 home();
 if (onlineOk && code) {
   pendingCode = code;

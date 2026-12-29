@@ -1,10 +1,10 @@
-// دوري البطولة المحلي: 12 مباراة، ثم فاصلة عند الحاجة، ثم النهائي العظيم والأوسمة.
+// دوري البطولة لثلاثة لاعبين (6 مباريات) أو أربعة (12)، ثم فاصلة عند الحاجة، ثم النهائي العظيم والأوسمة.
 export const PAYAG = { win: 4, draw: 1, loss: 0 };
-const PAIRS = [[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2]];
+const PAIRS = { 3: [[0, 1], [1, 2], [2, 0]], 4: [[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2]] };
 
 // players: [{ name, bot }]، me: رقم مقعد صاحب الجهاز أو null
 export function createLeague(players, me = null) {
-  const leg = (swap) => PAIRS.map(([a, b]) => ({ p: swap ? [b, a] : [a, b], score: null, fives: null }));
+  const leg = (swap) => PAIRS[players.length].map(([a, b]) => ({ p: swap ? [b, a] : [a, b], score: null, fives: null }));
   return { players, me, matches: [...leg(false), ...leg(true)], playoffs: [], out: [], final: null, saved: false };
 }
 
@@ -48,6 +48,16 @@ export function next(L) {
     return { type: 'playoff', p };
   }
   return { type: 'final', p: [rows[0].id, rows[1].id] };
+}
+
+// المباريات التي تُلعب معاً أونلاين: التالية، ومعها التي بعدها إن لم تشتركا في لاعب.
+export function wave(L) {
+  const n = next(L);
+  if (n.type === 'done') return [];
+  if (n.type !== 'group') return [{ type: n.type, index: null, p: n.p }];
+  const b = L.matches[n.index + 1];
+  const two = b && !b.score && !b.p.some((i) => n.p.includes(i));
+  return [n.index, ...(two ? [n.index + 1] : [])].map((i) => ({ type: 'group', index: i, p: L.matches[i].p }));
 }
 
 // index: لتسجيل مباراة مجموعات بعينها حين تُلعب مباراتان معاً أونلاين.

@@ -38,7 +38,7 @@ test('المتصفح لا يصل إلى الجداول ولا الدوال مب�
 test('مباراة تصنيف كاملة تُحفظ مرة واحدة وتحدّث Payag', async () => {
   const { user, clock, lobby } = world(), a = await user('ر1', 'r1@t'), b = await user('ر2', 'r2@t');
   a.do('ranked'); assert.equal(a.of('queue').waiting, true); b.do('ranked');
-  assert.deepEqual([a.room.ranked, a.room.phase, a.room.match.cfg.rounds], [true, 'play', 2]);
+  assert.deepEqual([a.room.ranked, a.room.phase, a.room.match.cfg.rounds], [true, 'play', 3]);
   for (let i = 0; i < 60 && a.room.phase === 'play'; i++) { move([a, b]); if (a.room.match.phase === 'roundEnd') clock.advance(T.nextRound); }
   assert.equal(a.room.phase, 'over');
   await until(() => a.of('me').me.wins + a.of('me').me.losses + a.of('me').me.draws === 1 && b.of('me').me.wins + b.of('me').me.losses + b.of('me').me.draws === 1);

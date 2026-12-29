@@ -31,13 +31,12 @@ function pop() {
 const run = (list, step, dur, type, vol) => list.forEach((f, i) => tone(f, i * step, dur, type, vol));
 
 const S = {
-  pop,
-  three: () => run([659, 880], 0.09, 0.28, 'sine', 0.35),
-  four: () => run([880, 1108, 1319], 0.085, 0.34, 'sine', 0.38),
-  multi: (n) => run([523, 659, 784, 1047, 1319].slice(0, Math.min(5, n + 1)), 0.07, 0.3, 'triangle', 0.4),
-  five: () => { run([392, 494, 587, 784, 988, 1175, 1568], 0.075, 0.4, 'triangle', 0.4); [784, 988, 1175, 1568].forEach((f) => tone(f, 0.56, 1.1, 'sine', 0.22)); },
-  tick: () => tone(1150, 0, 0.045, 'square', 0.09),
-  tock: () => tone(820, 0, 0.045, 'square', 0.09),
+  move: pop,
+  connect34: (n) => run(n >= 4 ? [587, 740, 880] : [587, 740], 0.09, 0.3, 'sine', 0.32),
+  multi: (n) => run([523, 659, 784, 1047, 1319].slice(0, Math.min(5, n + 1)), 0.07, 0.3, 'triangle', 0.32),
+  connect5: () => { run([392, 494, 587, 784, 988, 1175, 1568], 0.075, 0.4, 'triangle', 0.4); [784, 988, 1175, 1568].forEach((f) => tone(f, 0.56, 1.1, 'sine', 0.22)); },
+  tick: () => tone(1150, 0, 0.045, 'sine', 0.14),
+  tock: () => tone(820, 0, 0.045, 'sine', 0.14),
   skip: () => run([330, 247], 0.12, 0.2, 'sine', 0.25),
   win: () => run([523, 659, 784, 1047, 784, 1047], 0.13, 0.4, 'triangle', 0.35),
   chat: () => run([740, 988], 0.06, 0.12, 'sine', 0.18),

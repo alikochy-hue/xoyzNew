@@ -7,7 +7,7 @@ import { seeded } from './helpers.js';
 
 test('كل مستوى يختار خانة فارغة دائماً في كل الأوضاع', () => {
   const rng = seeded(5);
-  for (const k of ['2', '3', '4', '4t']) for (const l of [1, 2, 3, 4]) {
+  for (const k of ['2', '3', '3b', '4b', '4tb']) for (const l of [1, 2, 3, 4]) {
     let s = createMatch(MODES[k]);
     while (s.phase === 'play') { const r = place(s, chooseMove(s, l, rng)); assert.ok(r); s = r.state; }
   }
@@ -36,7 +36,7 @@ test('كل مستوى يغلب الأدنى منه بوضوح', () => {
 });
 test('أبطأ حركة للممتاز أقل من ثانية', () => {
   let max = 0; const rng = seeded(2);
-  for (const k of ['2', '3', '4', '4t']) {
+  for (const k of ['2', '3', '3b', '4b', '4tb']) {
     let s = createMatch(MODES[k]);
     while (s.phase === 'play') { const t = performance.now(); const c = chooseMove(s, 4, rng); max = Math.max(max, performance.now() - t); s = place(s, c).state; }
   }

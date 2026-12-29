@@ -1,12 +1,15 @@
+import { THEMES } from './shared/themes.js';
 // الرموز الأربعة والأيقونات كـ SVG، بلا صور خارجية.
 const SHAPES = {
-  X: '<path d="M24 24 76 76M76 24 24 76"/>',
+  X: '<path d="M25 25 75 75M75 25 25 75"/>',
   O: '<circle cx="50" cy="50" r="29"/>',
   Y: '<path d="M22 22 50 52 78 22M50 52V80"/>',
   Z: '<path d="M25 25H75L25 75H75"/>',
 };
-export const glyph = (s, cls = '') =>
-  `<svg class="glyph s${s} ${cls}" viewBox="0 0 100 100" aria-hidden="true"><g class="g3" transform="translate(0 5)">${SHAPES[s]}</g><g class="g2">${SHAPES[s]}</g><g class="g1" transform="translate(-3 -4)">${SHAPES[s]}</g></svg>`;
+export const glyph = (s, cls = '') => `<svg class="glyph s${s} ${cls}" viewBox="0 0 100 100" aria-hidden="true">${SHAPES[s]}</svg>`;
+const ROUND = new Set(THEMES.nations.list.map((e) => e[0]));
+// قطعة اللاعب: حرفه، أو شعار ناديه، أو علمه.
+export const piece = (em, sym) => (!em || SHAPES[em] ? glyph(em && SHAPES[em] ? em : sym) : `<img class="glyph em${ROUND.has(em) ? ' round' : ''}" src="emblems/${em}.svg" alt="" draggable="false">`);
 
 const I = {
   undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
@@ -22,28 +25,15 @@ const I = {
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   star: '<path d="M12 3l2.7 5.7 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.5l6.3-.8z" fill="currentColor"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-4 3-6 6.5-6s6 2 6.5 6M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5c2 .8 3.200 2.600 3.5 5.5"/>',
+  gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  share: '<path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/>',
+  down: '<path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/>',
+  book: '<path d="M12 6.500C10 5 7 4.500 3.500 4.800v13.400C7 18 10 18.500 12 20c2-1.500 5-2 8.500-1.800V4.800C17 4.500 14 5 12 6.500zM12 6.500V20"/>',
+  cup: '<path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4c0 3 1 5 3.500 5M17 6h3c0 3-1 5-3.500 5M12 14v4M8 20h8"/>',
+  scan: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 12h8"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/>',
+  whatsapp: '<path d="M4 20l1.200-4A8.300 8.300 0 1 1 8.200 19z"/><path d="M9 8.500c0 3.500 3 6.500 6.500 6.500l.8-1.800-2-1-.9.8a5 5 0 0 1-2.400-2.400l.8-.9-1-2z" fill="currentColor" stroke="none"/>',
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z" fill="currentColor"/>',
 };
 export const icon = (n) =>
   `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
-
-// لوحة الغلاف: كوكب محلّق والرموز الأربعة على مداره.
-export const heroArt = (fit = 'xMidYMid slice') => `
-<svg class="hero-art" viewBox="${fit.includes('slice') ? '0 0 600 420' : '95 62 410 286'}" preserveAspectRatio="${fit}" aria-hidden="true">
-  <defs>
-    <linearGradient id="pl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9a76"/><stop offset=".55" stop-color="#c2417c"/><stop offset="1" stop-color="#4a1d6b"/></linearGradient>
-    <linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="#ffd98a"/><stop offset="1" stop-color="#ff8f6b"/></linearGradient>
-    <clipPath id="pc"><circle cx="300" cy="205" r="118"/></clipPath>
-  </defs>
-  <path class="hill" d="M0 330Q150 250 330 318T600 280V420H0z" fill="#1d1540"/>
-  <path class="hill" d="M0 372Q190 300 360 366T600 340V420H0z" fill="#291c55"/>
-  <g class="hill"><circle cx="92" cy="92" r="20" fill="#3a2a72"/><circle cx="86" cy="86" r="14" fill="#4c3990"/></g>
-  <path d="M116 246a190 46 -14 0 1 368 -84" fill="none" stroke="#7d3d63" stroke-width="16"/>
-  <circle cx="300" cy="205" r="118" fill="url(#pl)"/>
-  <g clip-path="url(#pc)">
-    <path d="M170 150Q300 190 430 118V150Q300 224 170 184z" fill="#ffb58c" opacity=".55"/>
-    <path d="M170 232Q300 268 430 206V226Q300 292 170 256z" fill="#7a2a6b" opacity=".6"/>
-    <circle cx="352" cy="262" r="118" fill="none" stroke="#1a0f38" stroke-width="70" opacity=".35"/>
-  </g>
-  <path d="M116 246a190 46 -14 0 0 368 -84" fill="none" stroke="url(#rg)" stroke-width="16" stroke-linecap="round"/>
-</svg>`;

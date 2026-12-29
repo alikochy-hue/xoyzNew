@@ -36,7 +36,7 @@ export const board = () => {
 export const addScores = (entries) =>
   write('xoyz_lb', [...board(), ...entries.map((e) => ({ ...e, date: new Date().toISOString() }))].sort((a, b) => b.score - a.score).slice(0, 20));
 
-export const prefs = () => ({ sound: true, lastMid: null, ...read('xoyz_prefs', {}) });
+export const prefs = () => ({ sound: true, lastMid: null, look: 'auto', theme: 'classic', ems: [], roomMode: '2', ...read('xoyz_prefs', {}) });
 export const savePrefs = (p) => write('xoyz_prefs', { ...prefs(), ...p });
 
 export const game = { load: () => read('xoyz_current', null), save: (v) => write('xoyz_current', v), clear: () => drop('xoyz_current') };

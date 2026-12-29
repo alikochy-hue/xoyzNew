@@ -10,14 +10,14 @@ const seq = (size, cells) => { // يضع خانات اللاعب 0 بالترت�
 
 const dirs = { 'أفقي': [0, 1, 2, 3, 4], 'عمودي': [0, 5, 10, 15, 20], 'قطر رئيسي': [0, 6, 12, 18, 24], 'قطر معاكس': [4, 8, 12, 16, 20] };
 for (const [name, c] of Object.entries(dirs))
-  test(`${name}: 3 ثم 4 ثم 5 تعطي 2 ثم 2 ثم 3`, () => assert.deepEqual(seq(5, c), [0, 0, 2, 2, 3]));
+  test(`${name}: 3 ثم 4 ثم 5 تعطي 2 ثم 4 ثم 7 (المجموع 13)`, () => assert.deepEqual(seq(5, c), [0, 0, 2, 4, 7]));
 
 test('سد الفجوة يعطي قيمة الخط كاملة', () => {
   assert.deepEqual(seq(5, [0, 1, 3, 4, 2]), [0, 0, 0, 0, 7]);
   assert.deepEqual(seq(5, [0, 1, 3, 2]), [0, 0, 0, 4]);
-  assert.deepEqual(seq(6, [0, 1, 2, 4, 5, 3]), [0, 0, 2, 0, 0, 5]);
+  assert.deepEqual(seq(6, [0, 1, 2, 4, 5, 3]), [0, 0, 2, 0, 0, 10]);
 });
-test('خط من 6 لا يزيد على قيمة الخماسي', () => assert.deepEqual(seq(6, [0, 1, 2, 3, 4, 5]), [0, 0, 2, 2, 3, 0]));
+test('خط من 6 يضيف 10', () => assert.deepEqual(seq(6, [0, 1, 2, 3, 4, 5]), [0, 0, 2, 4, 7, 10]));
 test('مثال الوثيقة: ثلاثي أفقي مع رباعي عمودي = 6', () => assert.equal(seq(5, [0, 10, 15, 6, 7, 5]).at(-1), 6));
 test('أربعة خطوط في حركة واحدة = 8', () => assert.equal(seq(5, [6, 7, 8, 11, 13, 16, 17, 18, 12]).at(-1), 8));
 test('لا التفاف حول حافة اللوحة', () => assert.deepEqual(seq(5, [3, 4, 5]), [0, 0, 0]));
@@ -26,31 +26,33 @@ test('رموز الخصم تقطع الخط', () => {
   assert.equal(E.scoreMove(b, 5, 3, 0).points, 0);
 });
 
-test('مجموع النقاط بأي ترتيب يساوي قيمة الخطوط النهائية (800 جولة عشوائية)', () => {
+test('المجموع يساوي قيم كل الخطوط لحظة تكوّنها (800 جولة عشوائية)', () => {
   const rng = seeded(7);
   for (let g = 0; g < 800; g++) {
-    const cfg = E.MODES[['2', '3', '4', '4t'][g % 4]];
+    const cfg = E.MODES[Object.keys(E.MODES)[g % 7]];
     let s = E.createMatch(cfg);
+    const n = cfg.size, want = Array(cfg.players).fill(0);
     while (s.phase === 'play') {
       const free = s.board.flatMap((v, i) => (v === null ? [i] : []));
-      s = E.place(s, free[Math.floor(rng() * free.length)]).state;
+      const cell = free[Math.floor(rng() * free.length)], p = s.turn;
+      s = E.place(s, cell).state;
+      const at = (y, x) => (y < 0 || x < 0 || y >= n || x >= n ? -1 : s.board[y * n + x]);
+      // حساب مستقل: من كل بداية خط، هل يمر بالخانة الجديدة؟
+      for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]])
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+          if (at(r, c) !== p || at(r - dr, c - dc) === p) continue;
+          let len = 0, hit = false;
+          while (at(r + dr * len, c + dc * len) === p) { hit ||= (r + dr * len) * n + c + dc * len === cell; len++; }
+          if (hit) want[p] += { 3: 2, 4: 4, 5: 7, 6: 10 }[len] ?? 0;
+        }
     }
-    const n = cfg.size, want = Array(cfg.players).fill(0);
-    for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]])
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
-        const at = (y, x) => (y < 0 || x < 0 || y >= n || x >= n ? -1 : s.board[y * n + x]);
-        const p = at(r, c);
-        if (at(r - dr, c - dc) === p) continue;
-        let len = 0; while (at(r + dr * len, c + dc * len) === p) len++;
-        want[p] += E.lineValue(len);
-      }
     assert.deepEqual(s.totals, want);
   }
 });
 
 const fill = (s) => { while (s.phase === 'play') s = E.place(s, s.board.indexOf(null)).state; return s; };
 test('الأوضاع: اللوحة وعدد الجولات وتناوب البداية', () => {
-  for (const [k, size, rounds, players] of [['2', 5, 2, 2], ['3', 5, 3, 3], ['4', 6, 4, 4], ['4t', 6, 4, 4]]) {
+  for (const [k, size, rounds, players] of [['2', 5, 3, 2], ['3', 5, 3, 3], ['3b', 6, 3, 3], ['4', 5, 4, 4], ['4b', 6, 4, 4], ['4t', 5, 4, 4], ['4tb', 6, 4, 4]]) {
     let s = E.createMatch(E.MODES[k]);
     assert.equal(s.board.length, size * size);
     for (let r = 0; r < rounds; r++) {
