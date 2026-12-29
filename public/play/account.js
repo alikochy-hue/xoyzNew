@@ -62,8 +62,9 @@ export async function token() {
   catch (e) { if (e.status >= 400 && e.status < 500 && e.status !== 429) saved.clear(); return null; }
   return saved.load()?.access ?? null;
 }
-export function signOut() {
+// gone: الحساب محذوف أو جلسته منتهية، فلا داعي لإبلاغ Supabase.
+export function signOut(gone = false) {
   const s = saved.load();
   saved.clear();
-  if (s && conf) api('logout?scope=local', { jwt: s.access }).catch(() => {});
+  if (s && conf && !gone) api('logout?scope=local', { jwt: s.access }).catch(() => {});
 }

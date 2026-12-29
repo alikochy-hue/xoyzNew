@@ -420,7 +420,7 @@ function onMe(m) {
   if (me) todo.forEach((x) => net?.send(x));
   else if (screen === 'queue') { queued = null; onlineScreen(); loginDialog(); }
   if (me) { store.saveProfile({ name: me.name }); if (net) net.name = me.name; }
-  else if (m.expired || m.deleted) { account.signOut(); friends = null; if (m.deleted) toast('حُذف حسابك'); }
+  else if (m.expired || m.deleted) { account.signOut(true); friends = null; if (m.deleted) toast('حُذف حسابك'); }
   if (screen === 'home') home();
   if (screen === 'ranks') ranks();
   if (screen === 'friends') { if (me) drawFriends(); else home(); }
