@@ -1,0 +1,22 @@
+[
+  {"id": "p-azad", "sex": "m", "fa": "آزاد", "ar": "آزاد", "en": "Azad"},
+  {"id": "p-kourosh", "sex": "m", "fa": "کوروش", "ar": "كوروش", "en": "Kourosh"},
+  {"id": "p-qobad", "sex": "m", "fa": "قباد", "ar": "قباد", "en": "Qobad"},
+  {"id": "p-darius", "sex": "m", "fa": "داریوش", "ar": "داريوش", "en": "Darius"},
+  {"id": "p-ardeshir", "sex": "m", "fa": "اردشیر", "ar": "أردشير", "en": "Ardeshir"},
+  {"id": "p-bahram", "sex": "m", "fa": "بهرام", "ar": "بهرام", "en": "Bahram"},
+  {"id": "p-siavash", "sex": "m", "fa": "سیاوش", "ar": "سياوش", "en": "Siavash"},
+  {"id": "p-rostam", "sex": "m", "fa": "رستم", "ar": "رستم", "en": "Rostam"},
+  {"id": "p-jamshid", "sex": "m", "fa": "جمشید", "ar": "جمشيد", "en": "Jamshid"},
+  {"id": "p-fereydoun", "sex": "m", "fa": "فریدون", "ar": "فريدون", "en": "Fereydoun"},
+  {"id": "p-keykhosrow", "sex": "m", "fa": "کیخسرو", "ar": "كيخسرو", "en": "Keykhosrow"},
+  {"id": "p-arash", "sex": "m", "fa": "آرش", "ar": "آرش", "en": "Arash"},
+  {"id": "p-esfandiar", "sex": "m", "fa": "اسفندیار", "ar": "إسفنديار", "en": "Esfandiar"},
+  {"id": "p-houshang", "sex": "m", "fa": "هوشنگ", "ar": "هوشنك", "en": "Houshang"},
+  {"id": "p-shapur", "sex": "m", "fa": "شاپور", "ar": "شاپور", "en": "Shapur"},
+  {"id": "p-anahita", "sex": "f", "fa": "آناهیتا", "ar": "آناهیتا", "en": "Anahita"},
+  {"id": "p-rudabeh", "sex": "f", "fa": "رودابه", "ar": "رودابه", "en": "Rudabeh"},
+  {"id": "p-tahmineh", "sex": "f", "fa": "تهمینه", "ar": "تهمينة", "en": "Tahmineh"},
+  {"id": "p-farangis", "sex": "f", "fa": "فرنگیس", "ar": "فرنگيس", "en": "Farangis"},
+  {"id": "p-katayoun", "sex": "f", "fa": "کتایون", "ar": "كتايون", "en": "Katayoun"}
+]

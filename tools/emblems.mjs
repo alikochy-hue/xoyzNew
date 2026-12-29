@@ -1,4 +1,4 @@
-// يرسم شعارات الأندية المبسّطة وعلمَي كردستان وعربستان. تصاميم خاصة باللعبة: ألوان النادي واختصاره، وليست الشعار الرسمي.
+// يرسم شعارات الأندية المبسّطة وعلم كردستان. تصاميم خاصة باللعبة: ألوان النادي واختصاره، وليست الشعار الرسمي.
 import { writeFileSync } from 'node:fs';
 const dir = new URL('../public/play/emblems/', import.meta.url).pathname;
 const save = (id, body) => writeFileSync(`${dir}${id}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${body}</svg>\n`);
@@ -27,7 +27,6 @@ const flag = (id, art) => save(id, `<clipPath id="c"><circle cx="50" cy="50" r="
 const star = (n, R, r, turn = 0) => Array.from({ length: n * 2 }, (_, i) => { const a = turn - Math.PI / 2 + (i * Math.PI) / n, k = i % 2 ? r : R; return `${(50 + k * Math.cos(a)).toFixed(2)} ${(50 + k * Math.sin(a)).toFixed(2)}`; }).join('L');
 // شمس كردستان: 21 شعاعاً
 flag('kurdistan', band('#e02b2f', 0, 33.4) + band('#fff', 33.4, 33.2) + band('#278e43', 66.6, 33.4) + `<path fill="#fdbd10" d="M${star(21, 27, 15)}z"/><circle cx="50" cy="50" r="14" fill="#fdbd10"/>`);
-flag('ahwaz', band('#ce2230', 0, 33.4) + band('#fff', 33.4, 33.2) + band('#1d1d1b', 66.6, 33.4) + `<circle cx="50" cy="50" r="14" fill="#fff" stroke="#1c7f3f" stroke-width="3.6"/><path fill="#1c7f3f" d="M${star(8, 10, 5)}z"/>`);
 
 // أندية أوروبية أخرى
 const vstripes = (x, w, c) => `<path fill="${c}" d="M${x} 0h${w}v100H${x}z"/>`;

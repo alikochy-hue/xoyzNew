@@ -115,6 +115,12 @@ input::placeholder{color:var(--dim);opacity:.8}
 .cell[data-s=X]{--c:var(--x)}.cell[data-s=O]{--c:var(--o)}.cell[data-s=Y]{--c:var(--y)}.cell[data-s=Z]{--c:var(--z)}
 .cell.scored{background:color-mix(in srgb,var(--c) 26%,var(--cell))}
 .cell.last{box-shadow:0 2px 0 var(--lip),inset 0 0 0 2.5px var(--c)}
+.mark{fill:none;stroke:#fff;stroke-width:17;stroke-linecap:round;stroke-linejoin:round;background:color-mix(in srgb,var(--c) 76%,#000)}
+.cell .mark{position:absolute;right:0;bottom:0;width:37%;height:37%;border-radius:36% 0 38% 0;animation:pop .3s}.card>.mark{grid-area:g;place-self:end;width:46%;aspect-ratio:1;border-radius:5px;z-index:1}
+/* القطع المصوّرة: الخانة بلون صاحبها. ما سجّل هدفاً يمتلئ لوناً ويحيطه إطار فاتح. */
+.cell:has(.mark){background:color-mix(in srgb,var(--c) 30%,var(--cell))}
+.cell.scored:has(.mark){background:var(--c);box-shadow:0 2px 0 var(--lip),inset 0 0 0 3px var(--cell),inset 0 0 0 5px var(--c)}
+.cell.last:has(.mark){box-shadow:0 2px 0 var(--lip),inset 0 0 0 3px var(--ink)}
 .cell.hit{animation:hit .6s}@keyframes hit{0%,100%{transform:none}20%{transform:translateX(-4px) rotate(-3deg);background:color-mix(in srgb,var(--c) 60%,var(--cell))}45%{transform:translateX(4px) rotate(3deg)}70%{transform:translateX(-2px) rotate(-1deg);background:color-mix(in srgb,var(--c) 60%,var(--cell))}}
 .plus{position:absolute;z-index:3;font-weight:700;font-size:clamp(20px,6.500cqmin,36px);line-height:1;padding:.25em .45em;border-radius:.5em;background:var(--ink);color:var(--bg);animation:rise 1.2s forwards;pointer-events:none;direction:ltr}
 @keyframes rise{0%{transform:translateY(0) scale(.6);opacity:0}20%{transform:translateY(-45%);opacity:1}70%{opacity:1}to{transform:translateY(-95%);opacity:0}}

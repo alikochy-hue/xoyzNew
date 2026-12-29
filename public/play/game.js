@@ -2,7 +2,7 @@
 import { SYMBOLS, TURN_MS, teamOf } from './shared/engine.js';
 import { LEVELS } from './shared/ai.js';
 import { PAYAG } from './shared/league.js';
-import { piece, icon } from './glyphs.js';
+import { piece, mark, icon } from './glyphs.js';
 import { sfx } from './audio.js';
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -24,6 +24,7 @@ export class GameView {
 
   sym(i) { return this.s.seats[i].sym ?? SYMBOLS[i]; }
   piece(i) { return piece(this.s.seats[i].em, this.sym(i)); }
+  marked(i) { return this.piece(i) + mark(this.s.seats[i].em, this.sym(i)); }
 
   build() {
     const { cfg } = this.s.state, n = cfg.size;
@@ -39,7 +40,7 @@ export class GameView {
   </header>
   <div class="cards">${this.s.seats.map((_, i) => `
     <article class="card s${this.sym(i)}" data-seat="${i}">
-      ${this.piece(i)}
+      ${this.marked(i)}
       <div class="who"><span class="name"></span><small class="tag"></small></div>
       <span class="rs"><b>0</b><small>أهداف</small></span>
       <small class="ts">المجموع <b>0</b></small>
@@ -74,7 +75,7 @@ export class GameView {
     this.el.board.classList.toggle('ready', mine);
     this.cells.forEach((c, i) => {
       const p = st.board[i], key = p === null ? '' : this.sym(p);
-      if (c.dataset.s !== key) { c.innerHTML = key && this.piece(p); c.dataset.s = key; }
+      if (c.dataset.s !== key) { c.innerHTML = key && this.marked(p); c.dataset.s = key; }
       c.classList.toggle('scored', st.scored.includes(i));
       c.classList.toggle('last', st.last === i);
       c.setAttribute('aria-label', `صف ${Math.floor(i / cfg.size) + 1} عمود ${(i % cfg.size) + 1}: ${key || 'فارغة'}`);

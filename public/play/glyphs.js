@@ -10,6 +10,8 @@ export const glyph = (s, cls = '') => `<svg class="glyph s${s} ${cls}" viewBox="
 const ROUND = new Set([...THEMES.nations.list, ...THEMES.people.list].map((e) => e[0]));
 // قطعة اللاعب: حرفه، أو شعار ناديه، أو علمه.
 export const piece = (em, sym) => (!em || SHAPES[em] ? glyph(em && SHAPES[em] ? em : sym) : `<img class="glyph em${ROUND.has(em) ? ' round' : ''}" src="emblems/${em}.svg" alt="" draggable="false">`);
+// علامة المقعد: حرف اللاعب بلونه فوق قطعته المصوّرة، فلا يلتبس علمان أو وجهان متشابهان ولا يُعتمد على اللون وحده.
+export const mark = (em, sym) => (!em || SHAPES[em] ? '' : `<svg class="mark" viewBox="0 0 100 100" aria-hidden="true">${SHAPES[sym]}</svg>`);
 
 const I = {
   undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',

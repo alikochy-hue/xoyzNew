@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 const data = new Map();
 globalThis.localStorage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
@@ -26,4 +27,16 @@ test('الصدارة: ترتيب تنازلي وحد 20', () => {
 test('امتلاء التخزين لا يوقف اللعب', () => {
   const set = localStorage.setItem; localStorage.setItem = () => { throw new Error('quota'); };
   s.game.save({ kind: 'local' }); assert.deepEqual(s.game.load(), { kind: 'local' }); localStorage.setItem = set;
+});
+test('علم حُذف من اللعبة: المباراة والدوري المحفوظان يأخذان علماً آخر غير مستعمل', () => {
+  const seats = ['kurdistan', 'ahwaz', 'us'].map((em, i) => ({ name: 'p' + i, em }));
+  s.game.save({ kind: 'local', seats, state: { x: 1 } }); s.league.save({ players: seats });
+  for (const l of [s.game.load().seats, s.league.load().players]) { assert.deepEqual(l.map((x) => x.em), ['kurdistan', 'ir', 'us']); assert.equal(l[1].name, 'p1'); }
+  assert.deepEqual(s.game.load().state, { x: 1 });
+  s.game.save({ kind: 'local', seats: [{ em: 'rma' }, { em: 'X' }, { em: null }] }); assert.deepEqual(s.game.load().seats.map((x) => x.em), ['rma', 'X', null]);
+});
+test('قائمة الشخصيات المعتمدة: 15 ذكراً و5 إناث، بثلاث لغات ومعرّفات ثابتة', () => {
+  const l = JSON.parse(readFileSync(new URL('../data/characters.json', import.meta.url)));
+  assert.deepEqual([l.filter((c) => c.sex === 'm').length, l.filter((c) => c.sex === 'f').length, new Set(l.map((c) => c.id)).size], [15, 5, 20]);
+  for (const c of l) { assert.equal(c.id, 'p-' + c.en.toLowerCase()); assert.match(c.fa, /^[آ-ی]+$/); assert.doesNotMatch(c.fa, /[يكة]/); assert.match(c.ar, /^[آ-ی]+$/); assert.match(c.en, /^[A-Z][a-z]+$/); }
 });

@@ -1,3 +1,5 @@
+import { EMBLEMS, dress } from './shared/themes.js';
+
 // الحفظ المحلي، بنفس مفاتيح النسخة السابقة وحقولها.
 const mem = {};
 const read = (k, def) => {
@@ -39,7 +41,14 @@ export const addScores = (entries) =>
 export const prefs = () => ({ sound: true, lastMid: null, look: 'auto', theme: 'classic', ems: [], roomMode: '2', ...read('xoyz_prefs', {}) });
 export const savePrefs = (p) => write('xoyz_prefs', { ...prefs(), ...p });
 
-export const game = { load: () => read('xoyz_current', null), save: (v) => write('xoyz_current', v), clear: () => drop('xoyz_current') };
-export const league = { load: () => read('xoyz_league', null), save: (v) => write('xoyz_league', v), clear: () => drop('xoyz_league') };
+// رمز حُذف من اللعبة وما زال في مباراة محفوظة يُستبدل بعلم لا يستعمله أحد فيها.
+const redress = (saved, key) => {
+  const list = saved?.[key];
+  if (!Array.isArray(list) || list.every((x) => !x?.em || Object.hasOwn(EMBLEMS, x.em))) return saved;
+  const ems = dress('nations', list.map((x) => x.em));
+  return { ...saved, [key]: list.map((x, i) => ({ ...x, em: ems[i] })) };
+};
+export const game = { load: () => redress(read('xoyz_current', null), 'seats'), save: (v) => write('xoyz_current', v), clear: () => drop('xoyz_current') };
+export const league = { load: () => redress(read('xoyz_league', null), 'players'), save: (v) => write('xoyz_league', v), clear: () => drop('xoyz_league') };
 export const net = { token: () => read('xoyz_token', null), save: (t) => write('xoyz_token', t) };
 export const auth = { load: () => read('xoyz_auth', null), save: (v) => write('xoyz_auth', v), clear: () => drop('xoyz_auth') };

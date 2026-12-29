@@ -4,7 +4,7 @@ import { LEVELS } from './shared/ai.js';
 import * as League from './shared/league.js';
 import { QUICK } from './shared/chat.js';
 import { THEMES, EMBLEMS, dress, isTheme } from './shared/themes.js';
-import { glyph, piece, icon } from './glyphs.js';
+import { glyph, piece, mark, icon } from './glyphs.js';
 import { GameView, Remote, esc, goals, payagFor } from './game.js';
 import { Net, base, available as onlineOk } from './net.js';
 import { qrcode } from './vendor/qrcode.js';
@@ -95,7 +95,7 @@ function home() {
   </header>
   <div class="hero">
     <h1 class="logo" dir="ltr" aria-label="X O Y Z">${SYMBOLS.map((s) => glyph(s)).join('')}</h1>
-    <div class="hboard"><div class="board" style="--n:5" aria-hidden="true">${[...demo.padEnd(25, '.')].map((c, i) => { const k = SYMBOLS.indexOf(c); return `<div class="cell${c === 'X' ? ' scored' : ''}" data-s="${k < 0 ? '' : c}" style="--i:${i}">${k < 0 ? '' : piece(ems[k], c)}</div>`; }).join('')}</div></div>
+    <div class="hboard"><div class="board" style="--n:5" aria-hidden="true">${[...demo.padEnd(25, '.')].map((c, i) => { const k = SYMBOLS.indexOf(c); return `<div class="cell${c === 'X' ? ' scored' : ''}" data-s="${k < 0 ? '' : c}" style="--i:${i}">${k < 0 ? '' : piece(ems[k], c) + mark(ems[k], c)}</div>`; }).join('')}</div></div>
   </div>
   <div class="menu">
     ${g?.kind === 'local' ? '<button class="btn main" data-a="continue">متابعة المباراة المحفوظة</button>' : ''}
