@@ -17,10 +17,12 @@ export const THEMES = {
       ['it', 'إيطاليا'], ['eng', 'إنجلترا'], ['nl', 'هولندا'], ['be', 'بلجيكا'], ['hr', 'كرواتيا'], ['sa', 'السعودية'], ['eg', 'مصر'], ['ma', 'المغرب'],
       ['qa', 'قطر'], ['ae', 'الإمارات'], ['jo', 'الأردن'], ['dz', 'الجزائر'], ['kr', 'كوريا']],
   },
+  // الأسماء باللغات الثلاث في data/characters.json، والمعرّفات ثابتة مهما كانت اللغة.
   people: {
     name: 'شخصيات',
-    list: [['p-azad', 'آزاد'], ['p-leyla', 'ليلى'], ['p-salim', 'سالم'], ['p-noor', 'نور'], ['p-omar', 'عمر'], ['p-hevi', 'هيفي'], ['p-jaddo', 'الجد'], ['p-reem', 'ريم'],
-      ['p-kawa', 'كاوه'], ['p-dilan', 'ديلان'], ['p-sami', 'سامي'], ['p-nana', 'الجدة']],
+    list: [['p-azad', 'آزاد'], ['p-kourosh', 'كوروش'], ['p-qobad', 'قباد'], ['p-darius', 'داريوش'], ['p-ardeshir', 'أردشير'], ['p-bahram', 'بهرام'], ['p-siavash', 'سياوش'],
+      ['p-rostam', 'رستم'], ['p-jamshid', 'جمشيد'], ['p-fereydoun', 'فريدون'], ['p-keykhosrow', 'كيخسرو'], ['p-arash', 'آرش'], ['p-esfandiar', 'إسفنديار'], ['p-houshang', 'هوشنك'],
+      ['p-shapur', 'شاپور'], ['p-anahita', 'آناهیتا'], ['p-rudabeh', 'رودابه'], ['p-tahmineh', 'تهمينة'], ['p-farangis', 'فرنگيس'], ['p-katayoun', 'كتايون']],
   },
 };
 export const EMBLEMS = Object.fromEntries(Object.values(THEMES).flatMap((t) => t.list));

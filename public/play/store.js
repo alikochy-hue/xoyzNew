@@ -41,11 +41,11 @@ export const addScores = (entries) =>
 export const prefs = () => ({ sound: true, lastMid: null, look: 'auto', theme: 'classic', ems: [], roomMode: '2', ...read('xoyz_prefs', {}) });
 export const savePrefs = (p) => write('xoyz_prefs', { ...prefs(), ...p });
 
-// رمز حُذف من اللعبة وما زال في مباراة محفوظة يُستبدل بعلم لا يستعمله أحد فيها.
+// رمز حُذف من اللعبة وما زال في مباراة محفوظة يُستبدل بآخر من نوعه لا يستعمله أحد فيها.
 const redress = (saved, key) => {
   const list = saved?.[key];
   if (!Array.isArray(list) || list.every((x) => !x?.em || Object.hasOwn(EMBLEMS, x.em))) return saved;
-  const ems = dress('nations', list.map((x) => x.em));
+  const ems = dress(list.some((x) => x?.em?.startsWith?.('p-')) ? 'people' : 'nations', list.map((x) => x.em));
   return { ...saved, [key]: list.map((x, i) => ({ ...x, em: ems[i] })) };
 };
 export const game = { load: () => redress(read('xoyz_current', null), 'seats'), save: (v) => write('xoyz_current', v), clear: () => drop('xoyz_current') };
