@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Lobby } from './rooms.js';
 import { connectDb } from './db.js';
+import { attach, supabaseFrom, publicConfig } from './conn.js';
 
 const ROOT = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -43,39 +44,21 @@ const serveWith = (config, HEADERS) => async (req, res) => {
 
 // supabase: { url, publicKey, secret } أو null، وعندها تعمل الغرف بلا حسابات.
 export function createServer({ supabase = null, ...options } = {}) {
-  const config = supabase && { url: supabase.url.replace(/\/+$/, ''), key: supabase.publicKey };
+  const config = publicConfig(supabase);
   const lobby = new Lobby({ ...options, db: supabase && connectDb(supabase) });
   const server = http.createServer(serveWith(config, headersFor(config)));
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 10_000 });
 
   wss.on('connection', (ws) => {
-    let player = null, count = 0, windowAt = Date.now(), misses = [];
     ws.alive = true;
-    const send = (m) => {
-      if (m === null) return ws.close(4001, 'replaced');
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
-    };
-    const hello = setTimeout(() => { if (!player) ws.close(4000); }, 10_000);
+    const conn = attach(lobby, {
+      send: (text) => { if (ws.readyState === ws.OPEN) ws.send(text); },
+      close: (code, why) => ws.close(code, why),
+    });
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
-    ws.on('message', (raw) => {
-      const now = Date.now();
-      if (now - windowAt > 10_000) { windowAt = now; count = 0; }
-      if (++count > 60) return ws.close(4008, 'rate');
-      let m;
-      try { m = JSON.parse(raw); } catch { return; }
-      if (!m || typeof m !== 'object') return;
-      if (m.t === 'ping') return send({ t: 'pong' });
-      if (!player) { if (m.t === 'hello') player = lobby.connect(m.token, m.name, send); return; }
-      if (player.send !== send) return;
-      if (m.t === 'join') { // يصعّب تخمين رموز الغرف
-        misses = misses.filter((t) => now - t < 60_000);
-        if (misses.length >= 8) return send({ t: 'error', code: 'slow' });
-      }
-      try { if (lobby.handle(player, m) === 'miss') misses.push(now); }
-      catch (err) { console.error('message failed', err); }
-    });
-    ws.on('close', () => { clearTimeout(hello); if (player) lobby.disconnect(player, send); });
+    ws.on('message', (raw) => conn.message(raw));
+    ws.on('close', () => conn.closed());
   });
 
   const beat = setInterval(() => {
@@ -88,20 +71,9 @@ export function createServer({ supabase = null, ...options } = {}) {
   return { server, lobby, wss };
 }
 
-const isSecret = (key) => {
-  if (key.startsWith('sb_secret_')) return true;
-  try { return JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role === 'service_role'; } catch { return false; }
-};
-
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORT) || 3000;
-  const env = { url: process.env.SUPABASE_URL, publicKey: process.env.SUPABASE_PUBLISHABLE_KEY, secret: process.env.SUPABASE_SECRET_KEY };
-  const set = Object.values(env).filter(Boolean).length;
-  if (set && set < 3) console.warn('إعداد Supabase ناقص: يلزم SUPABASE_URL وSUPABASE_PUBLISHABLE_KEY وSUPABASE_SECRET_KEY معاً. تعمل اللعبة الآن بلا حسابات.');
-  // خطأ شائع وخطير: وضع المفتاح السري مكان العام، فيصل إلى كل متصفح.
-  const leaked = set === 3 && (isSecret(env.publicKey) || env.publicKey === env.secret);
-  if (leaked) console.error('SUPABASE_PUBLISHABLE_KEY يحتوي المفتاح السري! أوقفت الحسابات حتى تصححه.');
-  const supabase = set === 3 && !leaked ? env : null;
+  const supabase = supabaseFrom(process.env);
   const { server, wss } = createServer({ supabase });
   console.log(supabase ? 'الحسابات والتصنيف العالمي: مفعّلة' : 'الحسابات والتصنيف العالمي: غير مفعّلة');
   server.listen(port, () => console.log(`X·O·Y·Z يعمل على http://localhost:${port}`));

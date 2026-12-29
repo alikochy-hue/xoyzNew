@@ -1,0 +1,6 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss: https://zjbqiiocufrchfgxkuuj.supabase.co; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+  Cache-Control: no-cache

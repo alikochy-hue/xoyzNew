@@ -2,14 +2,17 @@
 
 الجزء 1 يكفي لتلعب مع أصدقائك. الجزء 2 يضيف الحسابات والتصنيف العالمي.
 
-## 1. الموقع واللعب بالغرف (Render)
+## 1. الموقع واللعب بالغرف (Cloudflare)
 
-1. افتح حساباً في https://render.com وادخل بحساب GitHub.
-2. افتح https://render.com/deploy?repo=https://github.com/alikochy-hue/xoyzNew
-3. اكتب اسماً مثل `xoyz` واضغط زر النشر.
-4. بعد انتهاء البناء يظهر رابط الموقع، مثل `https://xoyz-xxxx.onrender.com`. أرسله لأصدقائك.
+1. افتح حساباً مجانياً في https://dash.cloudflare.com/sign-up وأكّد بريدك.
+2. افتح https://dash.cloudflare.com/?to=/:account/workers-and-pages/create واختر استيراد مستودع من GitHub (**Import a repository**).
+3. اختر مستودع اللعبة، واكتب الاسم `xoyz`، واترك أمر النشر `npx wrangler deploy`، ثم اضغط النشر.
+4. يظهر رابط الموقع، مثل `https://xoyz.اسمك.workers.dev`. كل تعديل يصل إلى `main` يُنشر وحده.
 
-في الخطة المجانية ينام الخادم بعد 15 دقيقة بلا زوار، ويستيقظ خلال نحو دقيقة. شغّل نسخة واحدة فقط، لأن الغرف في ذاكرة الخادم.
+الإعداد في `wrangler.jsonc`. كل الغرف في كائن واحد في الذاكرة، فالنشر الجديد يقطع المباريات الجارية.
+للتجربة محلياً: `npx wrangler dev`، ولاختبارها: `CF=1 npm run e2e`.
+
+بديل: أي استضافة تشغّل Node (`npm start` أو `Dockerfile`). ملف `render.yaml` جاهز لـ Render، وقد يطلب بطاقة دفع.
 
 ## 2. الحسابات والتصنيف (Supabase)
 
@@ -20,7 +23,7 @@
 ### ب. روابط الدخول
 في **Authentication** ثم **URL Configuration**:
 - **Site URL:** رابط موقعك متبوعاً بـ `/play/`
-- **Redirect URLs:** أضف الرابط نفسه، مثل `https://xoyz-xxxx.onrender.com/play/`
+- **Redirect URLs:** أضف الرابط نفسه، مثل `https://xoyz.اسمك.workers.dev/play/`
 
 ### ج. الدخول بحساب Google
 1. في https://console.cloud.google.com أنشئ مشروعاً، ثم افتح **Google Auth Platform** واملأ اسم التطبيق وبريدك. رابط الخصوصية: موقعك متبوعاً بـ `/privacy.html`.
@@ -33,7 +36,7 @@
 البريد المدمج في Supabase يرسل إلى أعضاء مشروعك فقط، وبحد رسالتين في الساعة. ليصل إلى أصدقائك اربط خدمة SMTP من إعدادات البريد في **Authentication**. حتى ذلك الحين يدخلون بحساب Google.
 
 ### هـ. ربط الخادم
-من **Project Settings** ثم **API Keys** في Supabase، انسخ إلى صفحة **Environment** في Render:
+من **Project Settings** ثم **API Keys** في Supabase، انسخ المفتاح السري. في Cloudflare افتح `xoyz` ثم **Settings** ثم **Variables and Secrets**، وأضفه بنوع **Secret**. العنوان والمفتاح العام موجودان في `wrangler.jsonc`:
 
 | المتغير | القيمة |
 | --- | --- |
@@ -41,9 +44,9 @@
 | `SUPABASE_PUBLISHABLE_KEY` | المفتاح العام، يبدأ بـ `sb_publishable_` |
 | `SUPABASE_SECRET_KEY` | المفتاح السري، يبدأ بـ `sb_secret_` |
 
-**المفتاح السري يفتح قاعدة البيانات كلها.** ضعه في Render فقط، ولا تكتبه في المستودع أو في أي محادثة.
+**المفتاح السري يفتح قاعدة البيانات كلها.** ضعه في صفحة Secrets فقط، ولا تكتبه في المستودع أو في أي محادثة.
 
-بعد الحفظ يعيد Render التشغيل، ويظهر في السجل: `الحسابات والتصنيف العالمي: مفعّلة`.
+بعد الحفظ يظهر زر **الأصدقاء** في الشاشة الرئيسية للعبة.
 
 الخطة المجانية في Supabase توقف المشروع بعد 7 أيام من قلة النشاط، وتعيد تشغيله من لوحتها. الغرف تبقى تعمل أثناء ذلك.
 

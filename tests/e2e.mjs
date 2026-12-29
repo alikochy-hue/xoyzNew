@@ -1,6 +1,7 @@
 // اختبار المتصفح الكامل: node tests/e2e.mjs [مجلد اللقطات]
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createServer } from '../server/index.js';
 import { T } from '../server/rooms.js';
 import { fakeSupabase, SECRET, PUBLIC } from './fake-supabase.js';
@@ -9,13 +10,25 @@ const out = process.argv[2];
 
 Object.assign(T, { nextRound: 1500, hold: 900, wave: 1200 }); // مهل أقصر لتسريع الاختبار
 const sb = await fakeSupabase();
-const { server, wss } = createServer({ aiDelay: 60, supabase: { url: sb.url, publicKey: PUBLIC, secret: SECRET } });
-await new Promise((r) => server.listen(0, r));
-const base = `http://localhost:${server.address().port}`;
+// CF=1 يشغّل نفس السيناريوهات على خادم Cloudflare المحلي (wrangler dev)
+let base, stop;
+if (process.env.CF) {
+  const port = 8700 + Math.floor(Math.random() * 200);
+  base = `http://localhost:${port}`;
+  const dev = spawn('node_modules/.bin/wrangler', ['dev', '--port', port, '--inspector-port', port + 300, '--persist-to', `.wrangler/e2e-${port}`, '--var', `SUPABASE_URL:${sb.url}`, '--var', `SUPABASE_PUBLISHABLE_KEY:${PUBLIC}`, '--var', `SUPABASE_SECRET_KEY:${SECRET}`],
+    { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: process.env.DEBUG ? 'inherit' : 'ignore' });
+  stop = () => dev.kill();
+  for (let i = 0; i < 60; i++) { if (await fetch(base + '/health').then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 500)); }
+} else {
+  const { server, wss } = createServer({ aiDelay: 60, supabase: { url: sb.url, publicKey: PUBLIC, secret: SECRET } });
+  await new Promise((r) => server.listen(0, r));
+  base = `http://localhost:${server.address().port}`;
+  stop = () => { wss.clients.forEach((c) => c.terminate()); server.close(); };
+}
 const browser = await chromium.launch();
 const errors = [];
 const device = async (w, h, opts = {}) => {
-  const c = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block', ...opts });
+  const c = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block', bypassCSP: !!process.env.CF, ...opts });
   const p = await c.newPage(); p.setDefaultTimeout(8000);
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => m.type() === 'error' && !(c.offline && /ERR_(INTERNET_DISCONNECTED|FAILED)/.test(m.text())) && errors.push(m.text()));
@@ -28,7 +41,7 @@ const SIZES = [[360, 640], [640, 360], [390, 844], [844, 390], [768, 1366], [136
 
 // يلعب الجميع أول خانة فارغة حتى تظهر شاشة النهاية
 const finish = async (ps, stop, each) => {
-  const end = Date.now() + 55000;
+  const end = Date.now() + (process.env.CF ? 280000 : 55000); // المُهل هناك حقيقية
   while (Date.now() < end && !(await stop.count())) {
     for (const p of ps) await p.evaluate(() => document.querySelector('.board.ready .cell[data-s=""]')?.click());
     await each?.(); await ps[0].waitForTimeout(20);
@@ -182,5 +195,5 @@ if (only) for (const k in parts) if (!k.includes(only)) delete parts[k];
 const done = await Promise.allSettled(Object.entries(parts).map(async ([name, fn]) => { await fn(); return name; }));
 Object.keys(parts).forEach((n, i) => console.log(done[i].status === 'fulfilled' ? '✓' : '✗', n, done[i].reason?.message?.slice(0, 600) ?? ''));
 if (errors.length) console.log('أخطاء console:', [...new Set(errors)]);
-await browser.close(); wss.clients.forEach((c) => c.terminate()); server.close(); await sb.close();
+await browser.close(); stop(); await sb.close();
 process.exit(errors.length || done.some((d) => d.status === 'rejected') ? 1 : 0);
