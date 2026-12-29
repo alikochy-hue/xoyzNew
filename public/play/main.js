@@ -862,9 +862,11 @@ const A = {
     if (installEvt) { installEvt.prompt(); installEvt = null; return; }
     const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
     const list = (l) => `<ol class="steps">${l.map((s) => `<li>${s}</li>`).join('')}</ol>`;
-    dialog(`<h2>${tr('أضف اللعبة إلى شاشتك')}</h2>${siteLink()}${android ? '' : `<h3>iPhone</h3>${list([tr('افتح اللعبة في Safari.'), `${tr('اضغط زر المشاركة. إن لم تره، اضغط النقاط الثلاث أولاً.')} ${icon('share')}`, tr('انزل في القائمة واختر «إضافة إلى الشاشة الرئيسية».'), tr('اضغط «إضافة».')])}
-    ${account.signedIn() ? '' : `<p class="hint">${tr('اللعبة المثبتة لا ترى أرقام من لعب بلا حساب في Safari. أنشئ حساباً أولاً، ثم ادخل به بعد التثبيت.')}</p>`}`}
-    ${ios ? '' : `<h3>Android</h3>${list([tr('افتح اللعبة في Chrome.'), tr('افتح قائمة النقاط الثلاث.'), tr('اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».')])}`}<div class="row"><button class="btn main" data-a="close">${tr('تم')}</button></div>`);
+    const forAndroid = `<h3>Android</h3>${list([tr('افتح اللعبة في Chrome.'), tr('افتح قائمة النقاط الثلاث.'), tr('اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».')])}`;
+    const forIos = `<h3>iPhone</h3>${list([tr('افتح اللعبة في Safari.'), `${tr('اضغط زر المشاركة. إن لم تره، اضغط النقاط الثلاث أولاً.')} ${icon('share')}`, tr('انزل في القائمة واختر «إضافة إلى الشاشة الرئيسية».'), tr('اضغط «إضافة».')])}
+    ${account.signedIn() ? '' : `<p class="hint">${tr('اللعبة المثبتة لا ترى أرقام من لعب بلا حساب في Safari. أنشئ حساباً أولاً، ثم ادخل به بعد التثبيت.')}</p>`}`;
+    const forPc = `<h3>${tr('الكمبيوتر')}</h3>${list([tr('افتح اللعبة في Chrome أو Edge.'), tr('اضغط علامة التثبيت في شريط العنوان.')])}`;
+    dialog(`<h2>${tr('أضف اللعبة إلى شاشتك')}</h2>${siteLink()}${ios ? forIos : android ? forAndroid : forAndroid + forIos + forPc}<div class="row"><button class="btn main" data-a="close">${tr('تم')}</button></div>`);
   },
   reload: () => { navigator.serviceWorker?.getRegistration().then((r) => r?.waiting ? r.waiting.postMessage('skip') : location.reload()); },
 };
